@@ -50,6 +50,8 @@ export interface Env extends PublicEnv {
   AIXY_MODEL?: string;
   AIXY_WEB_PROVIDER?: string;
   AIXY_TTS_PROVIDER?: string;
+  SPEECH_VOICE_ID?: string;
+  SPEECH_MODEL?: string;
   CONTAINER_INSTANCE?: InstanceType;
   PODCAST_SKILL?: string;
   PODCAST_NAME?: string;
@@ -108,6 +110,8 @@ export class PodcastContainer extends DurableObject<Env> {
           AIXY_MODEL: this.env.AIXY_MODEL ?? "aixy/podcast-agent",
           AIXY_WEB_PROVIDER: this.env.AIXY_WEB_PROVIDER ?? "",
           AIXY_TTS_PROVIDER: this.env.AIXY_TTS_PROVIDER ?? "",
+          SPEECH_VOICE_ID: this.env.SPEECH_VOICE_ID ?? "",
+          SPEECH_MODEL: this.env.SPEECH_MODEL ?? "",
           PODCAST_SKILL: this.env.PODCAST_SKILL ?? "",
           // Empty leaves the default to the remote skill's show.json.
           PODCAST_NAME: this.env.PODCAST_NAME ?? "",

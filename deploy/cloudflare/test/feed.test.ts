@@ -16,7 +16,7 @@ import { FakeBucket } from "./fake-bucket.ts";
 
 const SETTINGS: FeedSettings = {
   PUBLIC_URL: "https://podcast.example.com/",
-  FEED_TITLE: "Bitácora",
+  FEED_TITLE: "Buenos días",
   FEED_DESCRIPTION: "Las noticias del día, contadas con calma.",
   FEED_AUTHOR: "Óscar",
   FEED_EMAIL: "owner@example.com",
@@ -32,7 +32,7 @@ function config(overrides: Partial<FeedSettings> = {}): FeedConfig {
 const EPISODE: FeedEpisode = {
   date: "2026-12-12",
   title: "Maragall grave, Puigdemont vuelve & más",
-  description: "**Bitácora** · sábado\n\n## Noticias\n\n- [Una <noticia>](https://a.example/x?a=1&b=2) · RTVE",
+  description: "**Buenos días** · sábado\n\n## Noticias\n\n- [Una <noticia>](https://a.example/x?a=1&b=2) · RTVE",
   duration_seconds: 421,
   audioBytes: 11128226,
 };
@@ -66,7 +66,7 @@ test("notes: Markdown becomes the small HTML subset apps render, and nothing lea
   const html = notesToHtml(EPISODE.description);
   assert.equal(
     html,
-    '<p><strong>Bitácora</strong> · sábado</p><p><strong>Noticias</strong></p>' +
+    '<p><strong>Buenos días</strong> · sábado</p><p><strong>Noticias</strong></p>' +
       '<ul><li><a href="https://a.example/x?a=1&amp;b=2">Una &lt;noticia&gt;</a> · RTVE</li></ul>',
   );
   assert.equal(notesToHtml("<script>alert(1)</script>"), "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>");
@@ -76,7 +76,7 @@ test("notes: Markdown becomes the small HTML subset apps render, and nothing lea
 test("feed: a complete channel and item with what Spotify requires", () => {
   const xml = buildFeed(config(), [EPISODE]);
   for (const expected of [
-    "<title>Bitácora</title>",
+    "<title>Buenos días</title>",
     "<itunes:author>Óscar</itunes:author>",
     "<itunes:email>owner@example.com</itunes:email>",
     '<itunes:image href="https://podcast.example.com/feed/cover-v1.jpg"/>',
@@ -91,6 +91,42 @@ test("feed: a complete channel and item with what Spotify requires", () => {
   ]) {
     assert.ok(xml.includes(expected), `missing: ${expected}`);
   }
+});
+
+test("feed: a moved episode keeps its original guid and publication time", () => {
+  const moved: FeedEpisode = {
+    ...EPISODE,
+    date: "2026-12-15",
+    guid: "323446a3-eec5-411f-9d6f-3eb2d331425e",
+    published: "2026-12-15T08:36:42.000Z",
+  };
+  const xml = buildFeed(config(), [moved, EPISODE]);
+  assert.ok(xml.includes('<guid isPermaLink="false">323446a3-eec5-411f-9d6f-3eb2d331425e</guid>'));
+  assert.ok(xml.includes("<pubDate>Tue, 15 Dec 2026 08:36:42 GMT</pubDate>"));
+  assert.ok(xml.includes("<lastBuildDate>Tue, 15 Dec 2026 08:36:42 GMT</lastBuildDate>"));
+  // an episode without them keeps the stable guid and midnight UTC it always had
+  assert.ok(xml.includes('<guid isPermaLink="false">episode-2026-12-12</guid>'));
+  assert.ok(xml.includes("<pubDate>Sat, 12 Dec 2026 00:00:00 GMT</pubDate>"));
+});
+
+test("feed: a hostile guid is escaped", () => {
+  const xml = buildFeed(config(), [{ ...EPISODE, guid: "a&b<c>" }]);
+  assert.ok(xml.includes('<guid isPermaLink="false">a&amp;b&lt;c&gt;</guid>'));
+});
+
+test("feed: the site link and the sub-category follow the settings", () => {
+  const plain = buildFeed(config(), [EPISODE]);
+  assert.ok(plain.includes("<link>https://podcast.example.com</link>"));
+  assert.ok(plain.includes('<itunes:category text="News"/>'));
+  const full = buildFeed(
+    config({ FEED_LINK: "https://example.com/", FEED_SUBCATEGORY: "Daily News" }),
+    [EPISODE],
+  );
+  assert.ok(full.includes("<link>https://example.com/</link>"));
+  assert.ok(full.includes('<itunes:category text="News"><itunes:category text="Daily News"/></itunes:category>'));
+  const bad = readFeedConfig({ ...SETTINGS, FEED_LINK: "javascript:alert(1)" });
+  assert.ok(!bad.ok);
+  assert.match(bad.invalid.join("\n"), /FEED_LINK/);
 });
 
 test("feed: an episode without a known duration omits the tag instead of inventing one", () => {
@@ -133,6 +169,18 @@ test("meta: a malformed or mismatched episode.json is rejected", () => {
   assert.equal(parseEpisodeMeta({ ...ok, title: "  " }, "2026-12-12"), null);
   assert.equal(parseEpisodeMeta(null, "2026-12-12"), null);
   assert.equal(parseEpisodeMeta({ ...ok, duration_seconds: -3 }, "2026-12-12")?.duration_seconds, null);
+});
+
+test("meta: guid and published are optional, and ignored when unusable", () => {
+  const base = { date: "2026-12-12", title: "Hola", description: "", duration_seconds: 10 };
+  assert.deepEqual(parseEpisodeMeta(base, "2026-12-12"), base);
+  const moved = parseEpisodeMeta({ ...base, guid: " abc ", published: "2026-12-12T08:00:00+01:00" }, "2026-12-12");
+  assert.equal(moved?.guid, "abc");
+  assert.equal(moved?.published, "2026-12-12T07:00:00.000Z");
+  const junk = parseEpisodeMeta({ ...base, guid: "  ", published: "not a date" }, "2026-12-12");
+  assert.equal(junk?.guid, undefined);
+  assert.equal(junk?.published, undefined);
+  assert.equal(parseEpisodeMeta({ ...base, guid: 7, published: 7 }, "2026-12-12")?.guid, undefined);
 });
 
 function meta(date: string, title: string): string {
