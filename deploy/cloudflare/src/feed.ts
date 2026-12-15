@@ -19,7 +19,11 @@ export interface FeedSettings {
   FEED_COVER?: string;
   FEED_LANGUAGE?: string;
   FEED_CATEGORY?: string;
+  /** Apple's second-level category under FEED_CATEGORY, e.g. "Daily News". Optional. */
+  FEED_SUBCATEGORY?: string;
   FEED_EXPLICIT?: string;
+  /** The show's website, for the channel `<link>`. Defaults to PUBLIC_URL. */
+  FEED_LINK?: string;
 }
 
 export interface FeedConfig {
@@ -31,6 +35,8 @@ export interface FeedConfig {
   coverKey: string;
   language: string;
   category: string;
+  subcategory: string;
+  link: string;
   explicit: boolean;
 }
 
@@ -45,6 +51,13 @@ export interface EpisodeMeta {
   /** The show notes the remote skill rendered, as Markdown. */
   description: string;
   duration_seconds: number | null;
+  /**
+   * Only for episodes moved from another host: the `guid` they had there. Podcast apps identify
+   * an episode by its guid, so changing it would list the whole back catalogue a second time.
+   */
+  guid?: string;
+  /** Only for moved episodes: the original publication instant (ISO 8601). */
+  published?: string;
 }
 
 export interface FeedEpisode extends EpisodeMeta {
@@ -81,6 +94,17 @@ export function readFeedConfig(env: FeedSettings): FeedConfigResult {
       invalid.push("PUBLIC_URL (must be an https URL, e.g. https://podcast.example.com)");
     }
   }
+  let link = baseUrl;
+  const linkSetting = env.FEED_LINK?.trim();
+  if (linkSetting) {
+    try {
+      const parsed = new URL(linkSetting);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("shape");
+      link = parsed.href;
+    } catch {
+      invalid.push("FEED_LINK (an http(s) URL, e.g. https://example.com)");
+    }
+  }
   const coverKey = env.FEED_COVER?.trim() ?? "";
   if (coverKey && !COVER_KEY.test(coverKey)) {
     invalid.push("FEED_COVER (an R2 key like feed/cover-v1.jpg, .jpg or .png)");
@@ -100,6 +124,8 @@ export function readFeedConfig(env: FeedSettings): FeedConfigResult {
       coverKey,
       language: env.FEED_LANGUAGE?.trim() || "es-ES",
       category: env.FEED_CATEGORY?.trim() || "News",
+      subcategory: env.FEED_SUBCATEGORY?.trim() ?? "",
+      link,
       explicit: explicit === "true",
     },
   };
@@ -175,7 +201,7 @@ export function parseEpisodeMeta(raw: unknown, expectedDate: string): EpisodeMet
   const meta = raw as Record<string, unknown>;
   if (meta.date !== expectedDate || typeof meta.title !== "string" || !meta.title.trim()) return null;
   const duration = meta.duration_seconds;
-  return {
+  const parsed: EpisodeMeta = {
     date: expectedDate,
     title: meta.title.trim(),
     description: typeof meta.description === "string" ? meta.description : "",
@@ -184,6 +210,11 @@ export function parseEpisodeMeta(raw: unknown, expectedDate: string): EpisodeMet
         ? Math.round(duration)
         : null,
   };
+  if (typeof meta.guid === "string" && meta.guid.trim()) parsed.guid = meta.guid.trim();
+  if (typeof meta.published === "string" && !Number.isNaN(Date.parse(meta.published))) {
+    parsed.published = new Date(meta.published).toISOString();
+  }
+  return parsed;
 }
 
 /** Episodes newest first. An episode with no audio, or no readable `episode.json`, is left out. */
@@ -234,6 +265,18 @@ export function audioUrl(config: FeedConfig, date: string): string {
   return `${config.baseUrl}/episodes/${date}/episode.mp3`;
 }
 
+function category(config: FeedConfig): string {
+  const outer = xmlEscape(config.category);
+  return config.subcategory
+    ? `<itunes:category text="${outer}"><itunes:category text="${xmlEscape(config.subcategory)}"/></itunes:category>`
+    : `<itunes:category text="${outer}"/>`;
+}
+
+/** The instant an episode went out: the original one for a moved episode, else midnight UTC of its day. */
+function publishedAt(episode: EpisodeMeta): Date {
+  return new Date(episode.published ?? `${episode.date}T00:00:00Z`);
+}
+
 export function buildFeed(config: FeedConfig, episodes: readonly FeedEpisode[]): string {
   if (episodes.some((episode) => !DATE.test(episode.date))) {
     throw new Error("an episode carries an invalid date");
@@ -248,8 +291,8 @@ export function buildFeed(config: FeedConfig, episodes: readonly FeedEpisode[]):
     return `    <item>
       <title>${xmlEscape(episode.title)}</title>
       <description>${cdata(notesToHtml(episode.description))}</description>
-      <guid isPermaLink="false">episode-${episode.date}</guid>
-      <pubDate>${new Date(`${episode.date}T00:00:00Z`).toUTCString()}</pubDate>
+      <guid isPermaLink="false">${xmlEscape(episode.guid ?? `episode-${episode.date}`)}</guid>
+      <pubDate>${publishedAt(episode).toUTCString()}</pubDate>
       <enclosure url="${xmlEscape(audioUrl(config, episode.date))}" length="${episode.audioBytes}" type="audio/mpeg"/>${duration}
       <itunes:explicit>${explicit}</itunes:explicit>
       <itunes:episodeType>full</itunes:episodeType>
@@ -260,18 +303,18 @@ export function buildFeed(config: FeedConfig, episodes: readonly FeedEpisode[]):
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
     <title>${xmlEscape(config.title)}</title>
-    <link>${xmlEscape(config.baseUrl)}</link>
+    <link>${xmlEscape(config.link)}</link>
     <atom:link href="${xmlEscape(`${config.baseUrl}/feed.xml`)}" rel="self" type="application/rss+xml"/>
     <description>${cdata(`<p>${xmlEscape(config.description)}</p>`)}</description>
     <language>${xmlEscape(config.language)}</language>
-    ${newest ? `<lastBuildDate>${new Date(`${newest.date}T00:00:00Z`).toUTCString()}</lastBuildDate>` : ""}
+    ${newest ? `<lastBuildDate>${publishedAt(newest).toUTCString()}</lastBuildDate>` : ""}
     <itunes:author>${xmlEscape(config.author)}</itunes:author>
     <itunes:owner>
       <itunes:name>${xmlEscape(config.author)}</itunes:name>
       <itunes:email>${xmlEscape(config.email)}</itunes:email>
     </itunes:owner>
     <itunes:image href="${xmlEscape(cover)}"/>
-    <itunes:category text="${xmlEscape(config.category)}"/>
+    ${category(config)}
     <itunes:explicit>${explicit}</itunes:explicit>
     <itunes:type>episodic</itunes:type>
 ${items.join("\n")}

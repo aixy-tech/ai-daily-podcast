@@ -94,6 +94,31 @@ While `PUBLIC_URL` is empty nothing is locked down and nothing is public.
    → add a show you already host → paste `https://podcast.example.com/feed.xml` → enter the code
    sent to `FEED_EMAIL`.
 
+### Moving a show that already exists
+
+A show already published (for instance hosted by Spotify for Creators) must not be claimed again
+with a new feed: that creates a second show and the listeners stay on the old one. Move it instead:
+
+1. For each existing episode, upload `episodes/<date>/episode.mp3` and then, last,
+   `episodes/<date>/episode.json` to R2. Besides the usual fields, `episode.json` carries the
+   episode's old `guid` and its original publication instant:
+
+   ```json
+   {"date": "2026-12-15", "title": "…", "description": "…", "duration_seconds": 503,
+    "guid": "323446a3-eec5-411f-9d6f-3eb2d331425e", "published": "2026-12-15T08:36:42.000Z"}
+   ```
+
+   Apps identify an episode by its `guid`; without it every back-catalogue episode would show up
+   again as new. Episodes the pipeline publishes later carry neither field and get
+   `episode-<date>` and midnight UTC.
+2. Compare the new feed with the old one: same number of items, same `guid`s, same titles.
+3. In Spotify for Creators → Settings → **Redirect your podcast**, paste the new feed URL. It is a
+   301 that can take up to 7 days; keep the old account until it finishes. Episodes published on
+   the old host after step 1 are not in the new feed, so copy those over before redirecting.
+
+`FEED_LINK` (the show's website) and `FEED_SUBCATEGORY` (e.g. `Daily News` under `News`) keep the
+channel identical to the old feed.
+
 After that, every Workflow run stores `episode.mp3` and, last, `episode.json`; the next fetch of the
 feed (cached for 5 minutes) includes the episode. How long Spotify takes to show it is up to
 Spotify's polling.
