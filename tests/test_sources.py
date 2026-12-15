@@ -62,3 +62,30 @@ def test_invalid_url_is_rejected(tmp_path):
     path = write(tmp_path, '[[source]]\nname = "A"\nurl = "not a url"\n')
     with pytest.raises(ConfigError, match="Invalid source #1"):
         load_sources(path)
+
+
+def test_shipped_sources_accept_news_and_reject_noise():
+    sources = {s.name: s for s in load_sources(Path(__file__).parent.parent / "sources.toml")}
+    assert {"RTVE", "El País", "20minutos", "El Confidencial"} <= sources.keys()
+
+    day = date(2026, 12, 15)
+    veinte = sources["20minutos"].pattern_for(day)
+    news = "https://www.20minutos.es/nacional/algo-pasa-hoy_7073193_0.html"
+    live = "https://www.20minutos.es/nacional/directo-reunion_7072976_6.html"
+    assert veinte.match(news) and veinte.match(live)
+    assert not veinte.match("https://www.20minutos.es/bc/marca-patrocinada_7069925_4.html")
+    assert not veinte.match("https://www.20minutos.es/gastronomia/recetas/hummus_7054302_0.html")
+
+    confidencial = sources["El Confidencial"].pattern_for(day)
+    assert confidencial.match(
+        "https://www.elconfidencial.com/espana/2026-12-15/vox-feijoo_4484180/"
+    )
+    assert confidencial.match(
+        "https://www.elconfidencial.com/espana/andalucia/2026-12-15/x-y_4484424/"
+    )
+    assert not confidencial.match(
+        "https://www.elconfidencial.com/espana/2026-12-14/vox-feijoo_4484170/"
+    )
+    assert not confidencial.match(
+        "https://www.elconfidencial.com/el-tiempo/2026-12-15/a-coruna_4484285/"
+    )
