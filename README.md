@@ -96,7 +96,7 @@ Speech is the one stage that spends credits, so it is handled conservatively:
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/oscarcpozas/ai-daily-podcast)
 
 One click clones the repository into your account, provisions an R2 bucket, builds the container
-image and deploys a Worker whose Cron Trigger produces an episode every morning: the Workflow
+image and deploys a Worker whose Cron Trigger produces an episode every weekday morning: the Workflow
 drives the pipeline stage by stage, each stage with its own retries, and the audio ends up in R2.
 The same Worker serves an RSS feed from R2 on a subdomain of yours, which is how the show reaches
 Spotify without uploading each MP3 by hand: see

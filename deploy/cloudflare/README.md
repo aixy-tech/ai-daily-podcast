@@ -2,14 +2,14 @@
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/oscarcpozas/ai-daily-podcast)
 
-One Worker, one container, one bucket. The Cron Trigger starts a Workflow every morning, the
+One Worker, one container, one bucket. The Cron Trigger starts a Workflow every weekday morning, the
 Workflow drives the pipeline stage by stage inside the container, and the episode lands in R2.
 
 ## The pieces
 
 | Piece | What it does here | Why it is the right primitive |
 | --- | --- | --- |
-| **Cron Trigger** (`0 6 * * *`) | Starts the day's episode | A schedule is a schedule; no scheduler to keep alive |
+| **Cron Trigger** (`0 6 * * mon-fri`) | Starts the day's episode, Monday to Friday, 06:00 UTC | A schedule is a schedule; no scheduler to keep alive |
 | **Workflows** (`EpisodeWorkflow`) | One durable step per stage, with retries and a timeout each | A failed `voice` step retries that step only, and the run survives a Worker redeploy |
 | **Container** (`PodcastContainer`) | Runs this repository as-is: Python, the OpenAI/MCP clients, `ffmpeg` for pydub | Python Workers run on Pyodide: no `ffmpeg`, and `httpx`-based SDKs need raw sockets |
 | **Durable Object** | Owns the container instance, starts it with the run's env | One warm instance per episode keeps the stage checkpoints on disk |
