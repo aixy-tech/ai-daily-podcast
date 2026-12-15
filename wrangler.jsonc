@@ -10,9 +10,10 @@
   "observability": {
     "enabled": true
   },
-  // One episode a day. Change it to whatever your audience expects; times are UTC.
+  // One episode per weekday. Cron times are UTC: 06:00 UTC is 07:00 in Madrid in winter, 08:00 in summer.
+  // Use day names: Cloudflare numbers the weekdays from 1 = Sunday, so "1-5" would mean Sunday to Thursday.
   "triggers": {
-    "crons": ["0 6 * * *"]
+    "crons": ["0 6 * * mon-fri"]
   },
   "vars": {
     // The routing model that serves every stage. Point its targets at non-reasoning models
