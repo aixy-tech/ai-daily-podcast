@@ -10,15 +10,24 @@
 import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 
+import { serveObject } from "./objects.ts";
+import { publicHost, serveFeed, servePublic } from "./public.ts";
+import type { PublicEnv } from "./public.ts";
+
 const STAGES = ["gather", "classify", "select", "script", "voice", "publish"] as const;
 export type Stage = (typeof STAGES)[number];
 
-/** What the Workflow stores in R2 once `publish` wrote the files, with the type each one needs. */
+/**
+ * What the Workflow stores in R2 once `publish` wrote the files, with the type each one needs.
+ * `episode.json` goes last on purpose: the feed lists an episode only when its audio and its
+ * `episode.json` both exist, so the feed never points at a half-uploaded episode.
+ */
 const ARTIFACTS: Record<string, string> = {
   "episode.mp3": "audio/mpeg",
   "episode.md": "text/markdown; charset=utf-8",
   "script.txt": "text/plain; charset=utf-8",
   "run.json": "application/json",
+  "episode.json": "application/json",
 };
 
 const CONTAINER_PORT = 8080;
@@ -33,10 +42,9 @@ export type EpisodeParams = { date: string; fresh?: boolean };
 /** What the container answers to a stage call; it is what the Workflow step persists. */
 type StageResult = { stage: string; returncode: number; output: string };
 
-export interface Env {
+export interface Env extends PublicEnv {
   PODCAST_CONTAINER: DurableObjectNamespace<PodcastContainer>;
   EPISODE_WORKFLOW: Workflow<EpisodeParams>;
-  EPISODES: R2Bucket;
   AIXY_API_KEY: string;
   AIXY_MCP_TOKEN: string;
   AIXY_MODEL?: string;
@@ -182,12 +190,18 @@ export class EpisodeWorkflow extends WorkflowEntrypoint<Env, EpisodeParams> {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+
+    // The public hostname serves the feed, the audio and the cover, and nothing else: no /run
+    // (it starts a billed episode) and no /episodes (it lists run.json and every other artifact).
+    if (url.host === publicHost(env)) return servePublic(request, env, ctx);
 
     if (url.pathname === "/health") {
       return json({ ok: true, stages: STAGES });
     }
+
+    if (url.pathname === "/feed.xml") return serveFeed(request, env, ctx);
 
     if (url.pathname === "/run") {
       if (request.method !== "POST" && request.method !== "GET") {
@@ -222,15 +236,7 @@ export default {
     }
 
     if (url.pathname.startsWith("/episodes/")) {
-      const key = decodeURIComponent(url.pathname.slice(1));
-      const object = await env.EPISODES.get(key);
-      if (!object) return json({ error: "not found", key }, 404);
-      return new Response(object.body, {
-        headers: {
-          "content-type": object.httpMetadata?.contentType ?? "application/octet-stream",
-          "cache-control": "public, max-age=300",
-        },
-      });
+      return serveObject(request, env.EPISODES, decodeURIComponent(url.pathname.slice(1)), "public, max-age=300");
     }
 
     const name = env.PODCAST_NAME ?? "Daily podcast";
@@ -242,6 +248,7 @@ export default {
          <li><code>GET /health</code></li>
          <li><code>GET /run?date=YYYY-MM-DD</code> — start an episode</li>
          <li><code>GET /episodes</code> — list the artifacts in R2</li>
+         <li><code>GET /feed.xml</code> — the podcast RSS feed (also served on the public hostname)</li>
        </ul>`,
       { headers: { "content-type": "text/html; charset=utf-8" } },
     );

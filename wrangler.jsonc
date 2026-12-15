@@ -23,8 +23,27 @@
     "CONTAINER_INSTANCE": "basic",
     // Both empty: Aixy's discovery picks the connected provider that serves each capability.
     "AIXY_WEB_PROVIDER": "",
-    "AIXY_TTS_PROVIDER": ""
+    "AIXY_TTS_PROVIDER": "",
+
+    // The podcast feed (see deploy/cloudflare/README.md → "Publish to Spotify"). While any of the
+    // required values is empty, /feed.xml answers 503 and names what is missing.
+    // https origin of the subdomain that serves the feed and the audio. The audio URLs Spotify
+    // stores are built from it, so pick it once and keep it.
+    "PUBLIC_URL": "",
+    "FEED_TITLE": "",
+    "FEED_DESCRIPTION": "",
+    "FEED_AUTHOR": "",
+    // Public in the feed: Spotify mails its ownership code to this address.
+    "FEED_EMAIL": "",
+    // R2 key of a square 1400–3000 px JPEG/PNG, uploaded under feed/ (version the name: cover-v1.jpg).
+    "FEED_COVER": "",
+    "FEED_LANGUAGE": "es-ES",
+    "FEED_CATEGORY": "News",
+    "FEED_EXPLICIT": "false"
   },
+  // Attach the subdomain once its zone is on this Cloudflare account. Wrangler creates the DNS
+  // record and the certificate. It must equal the host in PUBLIC_URL.
+  // "routes": [{ "pattern": "podcast.example.com", "custom_domain": true }],
   "containers": [
     {
       "class_name": "PodcastContainer",

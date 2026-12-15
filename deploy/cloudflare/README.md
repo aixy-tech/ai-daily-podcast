@@ -13,8 +13,8 @@ Workflow drives the pipeline stage by stage inside the container, and the episod
 | **Workflows** (`EpisodeWorkflow`) | One durable step per stage, with retries and a timeout each | A failed `voice` step retries that step only, and the run survives a Worker redeploy |
 | **Container** (`PodcastContainer`) | Runs this repository as-is: Python, the OpenAI/MCP clients, `ffmpeg` for pydub | Python Workers run on Pyodide: no `ffmpeg`, and `httpx`-based SDKs need raw sockets |
 | **Durable Object** | Owns the container instance, starts it with the run's env | One warm instance per episode keeps the stage checkpoints on disk |
-| **R2** (`EPISODES`) | `episodes/<date>/{episode.mp3,episode.md,script.txt,run.json}` | Storage with no egress bill, which is what a podcast feed needs |
-| **Worker** (`fetch`) | `/health`, `/run?date=…`, `/episodes`, `/episodes/<key>` | Manual runs without waiting for the cron |
+| **R2** (`EPISODES`) | `episodes/<date>/{episode.mp3,episode.md,episode.json,script.txt,run.json}` and `feed/<cover>` | Storage with no egress bill, which is what a podcast feed needs |
+| **Worker** (`fetch`) | `/health`, `/run?date=…`, `/episodes`, `/episodes/<key>` on the workers.dev hostname; `/feed.xml`, the audio and the cover on the public subdomain | Manual runs without waiting for the cron, and the feed Spotify reads |
 | **Secrets** | `AIXY_API_KEY`, `AIXY_MCP_TOKEN` | The container only receives what the Durable Object passes to `start()` |
 
 No D1, no KV, no Queues: the pipeline's own JSON checkpoints and R2 cover state, and adding
@@ -49,6 +49,65 @@ npx wrangler workflows instances describe episode-workflow episode-$(date -u +%F
 
 The first deploy needs a few minutes before the container answers: the image is being provisioned.
 
+## Publish to Spotify (RSS feed)
+
+Spotify has no API to upload an episode. It ingests a show from an RSS feed you host, and then
+picks up each new episode by itself. The Worker serves that feed from R2, so after the one-time
+setup below an episode reaches Spotify without anyone touching the MP3.
+
+### What the public subdomain serves
+
+Only `/feed.xml`, `/episodes/<date>/episode.mp3` and `/feed/<cover>`, with `HEAD` and byte ranges
+(Apple and Spotify probe the audio that way; a server that ignores `Range` is reported as "can't
+download episodes"). `/run` starts a billed episode and `/episodes` lists every artifact including
+`run.json`, so on that hostname they answer 404; they stay on the workers.dev hostname.
+While `PUBLIC_URL` is empty nothing is locked down and nothing is public.
+
+### One-time setup
+
+1. **A subdomain on a zone in your Cloudflare account**, e.g. `podcast.example.com`. Pick it once:
+   Spotify stores the audio URLs built from it.
+2. **The cover**: a square JPEG or PNG, 1400–3000 px, RGB. Upload it under `feed/` with a versioned
+   name (apps cache by filename; bump the number when you change it):
+
+   ```bash
+   npx wrangler r2 object put ai-daily-podcast-episodes/feed/cover-v1.jpg \
+     --file cover.jpg --content-type image/jpeg --remote
+   ```
+
+3. **Fill the `vars` in `wrangler.jsonc`**: `PUBLIC_URL` (`https://podcast.example.com`),
+   `FEED_TITLE`, `FEED_DESCRIPTION`, `FEED_AUTHOR`, `FEED_EMAIL`, `FEED_COVER`
+   (`feed/cover-v1.jpg`). `FEED_EMAIL` is public in the feed: Spotify mails its ownership code
+   there, so use an inbox you can read. These texts are what listeners see, so write them as show
+   copy, not as production notes.
+4. **Attach the hostname**: uncomment `routes` in `wrangler.jsonc` with the same host as
+   `PUBLIC_URL`, then `npx wrangler deploy`. Wrangler creates the DNS record and the certificate.
+5. **Check the feed** before submitting it. Until the settings are complete, `/feed.xml` answers
+   503 and names what is missing, or that the cover is not in R2.
+
+   ```bash
+   curl -s https://podcast.example.com/feed.xml | xmllint --noout - && echo ok
+   curl -sI https://podcast.example.com/episodes/<date>/episode.mp3   # 200, Accept-Ranges: bytes
+   ```
+
+6. **Claim it in Spotify** (the only manual step, once): [creators.spotify.com](https://creators.spotify.com)
+   → add a show you already host → paste `https://podcast.example.com/feed.xml` → enter the code
+   sent to `FEED_EMAIL`.
+
+After that, every Workflow run stores `episode.mp3` and, last, `episode.json`; the next fetch of the
+feed (cached for 5 minutes) includes the episode. How long Spotify takes to show it is up to
+Spotify's polling.
+
+### Things to know
+
+- The episode title and notes come from the run (`script.json` and the remote skill's publish
+  template), and the duration from `ffprobe` on the mastered audio. A duration that cannot be read
+  is left out of the feed rather than guessed.
+- `guid` is `episode-<date>` and never changes. Rerunning a day with `--fresh` replaces the audio
+  under the same `guid`, which Spotify does not re-download for episodes it already has.
+- Rename the host or the cover and every stored URL changes: do it before submitting, not after.
+- Tests: `npm test` (feed rendering, ranges, hostname routing) and `npm run typecheck`.
+
 ## Make it your own podcast
 
 Everything that makes it *this* show is configuration, not code:
@@ -81,5 +140,6 @@ Everything that makes it *this* show is configuration, not code:
   ones that would cost credits). Keeping checkpoints in R2 is the follow-up.
 - One container instance, one episode at a time: triggered by design, since ElevenLabs bills per
   character.
-- No podcast feed yet: the audio sits in R2 under `episodes/<date>/`. An RSS Worker over that
-  prefix is the next step.
+- The feed lists only episodes that have both `episode.mp3` and `episode.json`. Episodes stored
+  before the feed existed have no `episode.json` and stay out of it; rerunning `publish` for that
+  day writes one (offline, no credits) and the next Workflow run uploads it.

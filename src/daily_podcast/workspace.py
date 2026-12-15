@@ -35,6 +35,7 @@ class Workspace:
     AUDIO_MANIFEST = "audio/manifest.json"
     EPISODE = "episode.mp3"
     SHOW_NOTES = "episode.md"
+    EPISODE_META = "episode.json"
     REPORT = "run.json"
 
     def __init__(self, root: Path, day: date) -> None:

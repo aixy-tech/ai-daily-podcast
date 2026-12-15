@@ -98,6 +98,9 @@ Speech is the one stage that spends credits, so it is handled conservatively:
 One click clones the repository into your account, provisions an R2 bucket, builds the container
 image and deploys a Worker whose Cron Trigger produces an episode every morning: the Workflow
 drives the pipeline stage by stage, each stage with its own retries, and the audio ends up in R2.
+The same Worker serves an RSS feed from R2 on a subdomain of yours, which is how the show reaches
+Spotify without uploading each MP3 by hand: see
+[`deploy/cloudflare/README.md`](deploy/cloudflare/README.md#publish-to-spotify-rss-feed).
 
 The pipeline runs unmodified inside a Container, because ffmpeg and the Aixy SDKs need a real
 Python runtime (Python Workers run on Pyodide). Add the two Aixy secrets, make the production skill

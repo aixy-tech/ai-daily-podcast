@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import date
 from types import SimpleNamespace
 
@@ -149,6 +150,7 @@ async def test_a_fully_cached_completed_episode_reuses_notes_and_audio_offline(t
     )
     run.workspace.write_text(Workspace.EPISODE, "existing episode")
     run.workspace.write_text(Workspace.SHOW_NOTES, "existing listener notes")
+    run.workspace.write_text(Workspace.EPISODE_META, '{"title": "kept"}')
 
     report = await run.run()
 
@@ -161,6 +163,37 @@ async def test_a_fully_cached_completed_episode_reuses_notes_and_audio_offline(t
     assert run.workspace.path(Workspace.EPISODE).read_text() == "existing episode"
     assert run.workspace.path(Workspace.SHOW_NOTES).read_text() == "existing listener notes"
 
+    assert run.workspace.path(Workspace.EPISODE_META).read_text() == '{"title": "kept"}'
+
+
+async def test_an_episode_published_before_the_feed_gets_its_entry_without_the_network(tmp_path):
+    run = seeded(tmp_path)
+    run.options.until = Stage.PUBLISH
+    run.workspace.save(
+        Workspace.SCRIPT,
+        Script(title="Título de ayer", segments=[ScriptSegment(kind="intro", text="Hola")]),
+    )
+    run.workspace.save(
+        Workspace.AUDIO_MANIFEST,
+        AudioManifest(
+            action="acme.generate_speech",
+            chunks=[AudioChunk(index=1, file="part-001.mp3", characters=4)],
+        ),
+    )
+    run.workspace.write_text(Workspace.EPISODE, "existing episode")
+    run.workspace.write_text(
+        Workspace.SHOW_NOTES, "# Título de ayer\n\n**Bitácora** · hoy\n\n- [A](https://a.example)\n"
+    )
+
+    await run.run()
+
+    assert run._tools is None  # still offline: nothing needed the remote publish template
+    meta = json.loads(run.workspace.path(Workspace.EPISODE_META).read_text())
+    assert meta["date"] == DAY.isoformat()
+    assert meta["title"] == "Título de ayer"
+    assert meta["description"].startswith("**Bitácora**")
+    assert meta["duration_seconds"] is None  # the placeholder "audio" is not decodable
+
 
 async def test_a_new_script_invalidates_published_outputs_without_touching_paid_audio(tmp_path):
     run = seeded(tmp_path)
@@ -169,6 +202,7 @@ async def test_a_new_script_invalidates_published_outputs_without_touching_paid_
     run._tools = FakeTools()
     run.workspace.write_text(Workspace.EPISODE, "stale episode")
     run.workspace.write_text(Workspace.SHOW_NOTES, "stale notes")
+    run.workspace.write_text(Workspace.EPISODE_META, "stale feed entry")
     paid_part = run.workspace.audio_dir / "part-001-paid.mp3"
     paid_part.parent.mkdir(parents=True, exist_ok=True)
     paid_part.write_bytes(b"paid audio remains")
@@ -177,6 +211,7 @@ async def test_a_new_script_invalidates_published_outputs_without_touching_paid_
 
     assert not run.workspace.has(Workspace.EPISODE)
     assert not run.workspace.has(Workspace.SHOW_NOTES)
+    assert not run.workspace.has(Workspace.EPISODE_META)
     assert paid_part.read_bytes() == b"paid audio remains"
 
 
@@ -191,10 +226,12 @@ async def test_regenerated_audio_invalidates_only_the_mastered_episode(tmp_path)
     )
     run.workspace.write_text(Workspace.EPISODE, "stale episode")
     run.workspace.write_text(Workspace.SHOW_NOTES, "notes still match the script")
+    run.workspace.write_text(Workspace.EPISODE_META, "stale feed entry")
 
     await run.run()
 
     assert not run.workspace.has(Workspace.EPISODE)
+    assert not run.workspace.has(Workspace.EPISODE_META)
     assert run.workspace.path(Workspace.SHOW_NOTES).read_text() == "notes still match the script"
 
 
