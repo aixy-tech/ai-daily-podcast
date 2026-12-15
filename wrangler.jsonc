@@ -36,8 +36,8 @@
     // stores are built from it, so pick it once and keep it.
     "PUBLIC_URL": "https://feed.buenos-dias-podcast.es",
     "FEED_TITLE": "Buenos días",
-    "FEED_DESCRIPTION": "De Lunes a Viernes a las 9AM podrás escuchar el repaso diario a las noticias destacadas de cultura, política, ciencia, tecnología y deportes.\nLos episodios son generados de forma completamente autónoma combinando los LLMs más recientes con diferentes técnicas de búsqueda y filtrado de noticias.",
-    "FEED_AUTHOR": "Un experimento de Óscar Caballero",
+    "FEED_DESCRIPTION": "De Lunes a Viernes podrás escuchar el repaso diario a las noticias destacadas de cultura, política, ciencia, tecnología y deportes.\nLos episodios son generados de forma completamente autónoma sin intervención humana.",
+    "FEED_AUTHOR": "Aixy: The enterprise AI gateway",
     // Public in the feed: Spotify mails its ownership code to this address.
     "FEED_EMAIL": "oscarcpozas@gmail.com",
     // R2 key of a square 1400–3000 px JPEG/PNG, uploaded under feed/ (version the name: cover-v1.jpg).
