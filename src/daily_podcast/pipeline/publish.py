@@ -1,6 +1,8 @@
-"""Stage 6 — publish: master the episode and write the show notes.
+"""Stage 6 — publish: master the episode, write the show notes and the feed metadata.
 
-Upload to Google Drive will plug in here once the Drive connector is enabled in Aixy.
+``episode.json`` is what the podcast feed (the Cloudflare Worker) reads from R2: the title, the
+listener-facing notes and the real duration of the mastered audio. Upload to Google Drive will
+plug in here once the Drive connector is enabled in Aixy.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ import shutil
 import tempfile
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from daily_podcast.config import Settings
 from daily_podcast.errors import PodcastError
@@ -75,3 +78,34 @@ def show_notes(
         stories="\n".join(_story_line(story) for story in selection.stories),
         good_news=_story_line(selection.good_news) if selection.good_news else "",
     )
+
+
+def audio_seconds(episode: Path) -> int | None:
+    """Duration of the mastered episode from ffprobe, or None if it cannot be read.
+
+    A feed without ``itunes:duration`` is still valid, so this must not fail the stage. ffprobe
+    reads the header instead of decoding the whole file, which matters in a 1 GiB container.
+    """
+    from pydub.utils import mediainfo  # imported lazily: pydub warns at import without ffmpeg
+
+    try:
+        return round(float(mediainfo(str(episode))["duration"]))
+    except (OSError, KeyError, ValueError) as exc:
+        log.warning("Cannot read the duration of %s (%s): the feed will omit it", episode, exc)
+        return None
+
+
+def episode_meta(
+    script: Script, notes: str, *, day: date, duration_seconds: int | None
+) -> dict[str, Any]:
+    """The feed entry for one episode. ``description`` is the remote publish template's output."""
+    lines = notes.strip().splitlines()
+    if lines and lines[0].strip() == f"# {script.title}":
+        # Podcast apps already show the title above the description.
+        lines = lines[1:]
+    return {
+        "date": day.isoformat(),
+        "title": script.title,
+        "description": "\n".join(lines).strip(),
+        "duration_seconds": duration_seconds,
+    }

@@ -8,7 +8,7 @@ import pytest
 
 from daily_podcast.config import Settings
 from daily_podcast.models import AudioManifest, Script, ScriptSegment, Selection
-from daily_podcast.pipeline.publish import master_episode, show_notes
+from daily_podcast.pipeline.publish import audio_seconds, episode_meta, master_episode, show_notes
 from daily_podcast.skill import ProductionSkill
 from tests.skill_fixtures import (
     PUBLISH_PATH,
@@ -110,3 +110,39 @@ def test_failed_remastering_preserves_a_valid_existing_episode(tmp_path, monkeyp
 
     assert target.read_bytes() == b"known-good episode"
     assert list(tmp_path.iterdir()) == [target]
+
+
+def test_episode_meta_drops_the_title_line_the_apps_already_show():
+    script = Script(title="Un título", segments=[ScriptSegment(kind="intro", text="Hola")])
+    notes = "# Un título\n\n**Bitácora** · hoy\n\n## Noticias\n\n- [A](https://a.example)\n"
+
+    meta = episode_meta(script, notes, day=DAY, duration_seconds=421)
+
+    assert meta == {
+        "date": "2026-11-20",
+        "title": "Un título",
+        "description": "**Bitácora** · hoy\n\n## Noticias\n\n- [A](https://a.example)",
+        "duration_seconds": 421,
+    }
+
+
+def test_episode_meta_keeps_notes_whose_first_line_is_not_the_title():
+    script = Script(title="Un título", segments=[ScriptSegment(kind="intro", text="Hola")])
+
+    meta = episode_meta(script, "Notas de otro formato", day=DAY, duration_seconds=None)
+
+    assert meta["description"] == "Notas de otro formato"
+    assert meta["duration_seconds"] is None
+
+
+def test_audio_seconds_reads_a_real_mp3_and_tolerates_a_broken_one(tmp_path):
+    from pydub import AudioSegment
+
+    good = tmp_path / "good.mp3"
+    AudioSegment.silent(duration=2500).export(good, format="mp3")
+    broken = tmp_path / "broken.mp3"
+    broken.write_bytes(b"not audio")
+
+    assert audio_seconds(good) in (2, 3)  # 2.5 s plus the encoder's padding
+    assert audio_seconds(broken) is None
+    assert audio_seconds(tmp_path / "missing.mp3") is None

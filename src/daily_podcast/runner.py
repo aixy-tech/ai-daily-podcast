@@ -20,7 +20,12 @@ from daily_podcast.errors import CheckpointError, PodcastError
 from daily_podcast.models import ArticleSet, AudioManifest, Script, Selection, StorySet
 from daily_podcast.pipeline.classify import classify
 from daily_podcast.pipeline.gather import gather
-from daily_podcast.pipeline.publish import master_episode, show_notes
+from daily_podcast.pipeline.publish import (
+    audio_seconds,
+    episode_meta,
+    master_episode,
+    show_notes,
+)
 from daily_podcast.pipeline.script import write_script
 from daily_podcast.pipeline.select import editorial_pass, runners_up, select
 from daily_podcast.pipeline.voice import (
@@ -285,7 +290,7 @@ class EpisodeRun:
         self.workspace.save(Workspace.SCRIPT, script)
         self.workspace.write_text(Workspace.SCRIPT_TEXT, script.as_text() + "\n")
         # Published artifacts present the old script; saved paid audio remains fingerprint-safe.
-        self.workspace.discard(Workspace.EPISODE, Workspace.SHOW_NOTES)
+        self.workspace.discard(Workspace.EPISODE, Workspace.SHOW_NOTES, Workspace.EPISODE_META)
         self.report.outputs["script"] = str(self.workspace.path(Workspace.SCRIPT_TEXT))
         return {"segments": len(script.segments), "characters": len(script.as_text())}
 
@@ -331,15 +336,16 @@ class EpisodeRun:
         )
         self.workspace.save(Workspace.AUDIO_MANIFEST, manifest)
         # Notes still match the unchanged script, but the mastered audio no longer matches.
-        self.workspace.discard(Workspace.EPISODE)
+        self.workspace.discard(Workspace.EPISODE, Workspace.EPISODE_META)
         return {"chunks": len(manifest.chunks), "voice": voice.name or voice.voice_id}
 
     async def _publish(self) -> dict[str, Any] | None:
         episode_path = self.workspace.path(Workspace.EPISODE)
         notes_path = self.workspace.path(Workspace.SHOW_NOTES)
+        meta_path = self.workspace.path(Workspace.EPISODE_META)
         reuse_episode = not self.options.fresh and self.workspace.has(Workspace.EPISODE)
         reuse_notes = not self.options.fresh and self.workspace.has(Workspace.SHOW_NOTES)
-        if reuse_episode and reuse_notes:
+        if reuse_episode and reuse_notes and self.workspace.has(Workspace.EPISODE_META):
             # A completed run is fully offline: no MCP connection merely to reload instructions.
             self.report.stages[Stage.PUBLISH] = {"status": "cached"}
             self.report.outputs.update(
@@ -377,6 +383,19 @@ class EpisodeRun:
                     instructions=instructions,
                 ),
             )
+        # The feed entry always follows the audio and the notes it describes, so it is rewritten
+        # whenever either was just produced. Runs from before the feed existed get theirs here too,
+        # offline: it needs only the script, the notes and the audio already on disk.
+        script = self.workspace.load(Workspace.SCRIPT, Script)
+        self.workspace.write_json(
+            Workspace.EPISODE_META,
+            episode_meta(
+                script,
+                notes.read_text(encoding="utf-8"),
+                day=self.options.day,
+                duration_seconds=audio_seconds(episode),
+            ),
+        )
         self.report.outputs.update({"episode": str(episode), "show_notes": str(notes)})
-        self.notify(Stage.PUBLISH, f"episode ready: {episode}")
+        self.notify(Stage.PUBLISH, f"episode ready: {episode} (feed entry: {meta_path})")
         return None
