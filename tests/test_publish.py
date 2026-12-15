@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import shutil
 from datetime import date
 from pathlib import Path
 
@@ -135,14 +136,22 @@ def test_episode_meta_keeps_notes_whose_first_line_is_not_the_title():
     assert meta["duration_seconds"] is None
 
 
-def test_audio_seconds_reads_a_real_mp3_and_tolerates_a_broken_one(tmp_path):
+def test_audio_seconds_tolerates_a_broken_or_missing_file(tmp_path):
+    broken = tmp_path / "broken.mp3"
+    broken.write_bytes(b"not audio")
+
+    assert audio_seconds(broken) is None
+    assert audio_seconds(tmp_path / "missing.mp3") is None
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="needs ffmpeg and ffprobe, which the CI runner does not install",
+)
+def test_audio_seconds_reads_a_real_mp3(tmp_path):
     from pydub import AudioSegment
 
     good = tmp_path / "good.mp3"
     AudioSegment.silent(duration=2500).export(good, format="mp3")
-    broken = tmp_path / "broken.mp3"
-    broken.write_bytes(b"not audio")
 
     assert audio_seconds(good) in (2, 3)  # 2.5 s plus the encoder's padding
-    assert audio_seconds(broken) is None
-    assert audio_seconds(tmp_path / "missing.mp3") is None
