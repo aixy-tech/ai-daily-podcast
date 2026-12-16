@@ -16,11 +16,13 @@ DAY = date(2026, 11, 20)
 class ScriptLLM:
     def __init__(self) -> None:
         self.system = ""
+        self.max_tokens: int | None = None
         self.model = "test"
         self.usage = SimpleNamespace(as_dict=lambda: {})
 
     async def complete_json(self, *, system, user, schema, attempts=2, max_tokens=None):
         self.system = system
+        self.max_tokens = max_tokens
         return Script(title="Remote title", segments=[ScriptSegment(kind="intro", text="Hola")])
 
 
@@ -44,3 +46,17 @@ async def test_script_intro_direction_and_default_show_name_come_from_the_remote
     assert "REMOTE INTRO CONTRACT" in llm.system
     assert "Arranque remoto para Señal Remota" in llm.system
     assert "AI Daily Podcast" not in llm.system
+
+
+async def test_script_budget_leaves_a_reasoning_target_room_to_think_before_it_answers():
+    """On 2026-12-16 the route settled on a reasoning target that spent all 8000 tokens thinking
+    and returned no script; every retry failed the same way. With 12000 or more it answered."""
+    tools = SkillDocuments()
+    instructions = await ProductionSkill.load(tools, SKILL_NAME)
+    selection, _ = _lineup()
+    llm = ScriptLLM()
+
+    await write_script(llm, selection, day=DAY, settings=Settings(), instructions=instructions)
+
+    assert llm.max_tokens is not None
+    assert llm.max_tokens >= 16000

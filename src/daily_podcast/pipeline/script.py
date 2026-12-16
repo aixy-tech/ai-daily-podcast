@@ -13,6 +13,10 @@ from daily_podcast.textutil import sanitize_for_tts, spanish_date
 
 WORDS_PER_STORY = 110
 WORDS_OVERHEAD = 160
+# The cap only bounds the answer (about 2,700 tokens for ten stories), it never forces one that
+# long. The rest is room for a routing target that thinks before it answers: with 8,000 the
+# route settled on one that spent all of it on reasoning and returned no script.
+SCRIPT_MAX_TOKENS = 16_000
 
 
 def _story_payload(story: Story) -> dict[str, object]:
@@ -64,6 +68,9 @@ async def write_script(
         target_words=WORDS_OVERHEAD + WORDS_PER_STORY * story_count,
     )
     script = await llm.complete_json(
-        system=system, user=build_brief(selection, day), schema=Script, max_tokens=8000
+        system=system,
+        user=build_brief(selection, day),
+        schema=Script,
+        max_tokens=SCRIPT_MAX_TOKENS,
     )
     return clean_script(script)

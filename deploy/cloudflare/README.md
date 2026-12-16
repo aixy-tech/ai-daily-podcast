@@ -143,8 +143,8 @@ Everything that makes it *this* show is configuration, not code:
 - **Aixy → Agents → Skills** — edit and publish `daily-podcast-production`: the root guidance,
   model-stage references, `show.json` and the show-notes template. MCP reads the package but never
   writes it. There is no local prompt-template directory or fallback.
-- **`vars` in `wrangler.jsonc`** — `PODCAST_SKILL`, optional `PODCAST_NAME` override, `AIXY_MODEL`,
-  `AIXY_WEB_PROVIDER`, `AIXY_TTS_PROVIDER`, `CONTAINER_INSTANCE`, and the cron expression.
+- **`vars` in `wrangler.jsonc`** — `PODCAST_SKILL`, optional `PODCAST_NAME` override, `AIXY_MODEL`, optional
+  `AIXY_MAX_TOKENS` (a floor for every request's completion budget), `AIXY_WEB_PROVIDER`, `AIXY_TTS_PROVIDER`, `CONTAINER_INSTANCE`, and the cron expression.
 - **Aixy side** — the routing model's targets, the connected web connector and the TTS connector.
   The pipeline names capabilities, never providers. The show name comes from the remote
   `references/show.json` unless `PODCAST_NAME` is explicitly set.
