@@ -9,7 +9,7 @@ from daily_podcast.aixy import AixyLLM
 from daily_podcast.config import Settings
 from daily_podcast.models import Script, ScriptSegment, Selection, Story
 from daily_podcast.skill import ProductionSkill
-from daily_podcast.textutil import sanitize_for_tts, spanish_date
+from daily_podcast.textutil import episode_title, sanitize_for_tts, spanish_date
 
 WORDS_PER_STORY = 110
 WORDS_OVERHEAD = 160
@@ -73,4 +73,5 @@ async def write_script(
         schema=Script,
         max_tokens=SCRIPT_MAX_TOKENS,
     )
-    return clean_script(script)
+    # Titles are always "Hoy es <weekday> <day> de <month>": the date decides, not the model.
+    return clean_script(script).model_copy(update={"title": episode_title(day)})

@@ -125,8 +125,10 @@ Spotify's polling.
 
 ### Things to know
 
-- The episode title and notes come from the run (`script.json` and the remote skill's publish
-  template), and the duration from `ffprobe` on the mastered audio. A duration that cannot be read
+- The episode title is always `Hoy es <weekday> <day> de <month>` (e.g. `Hoy es Miércoles 16 de
+  Diciembre`), built from the date like every episode before it; the model's own title is
+  discarded. The notes come from the remote skill's publish template, and the duration from
+  `ffprobe` on the mastered audio. A duration that cannot be read
   is left out of the feed rather than guessed.
 - `guid` is `episode-<date>` and never changes. Rerunning a day with `--fresh` replaces the audio
   under the same `guid`, which Spotify does not re-download for episodes it already has.
