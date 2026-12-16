@@ -48,6 +48,7 @@ export interface Env extends PublicEnv {
   AIXY_API_KEY: string;
   AIXY_MCP_TOKEN: string;
   AIXY_MODEL?: string;
+  AIXY_MAX_TOKENS?: string;
   AIXY_WEB_PROVIDER?: string;
   AIXY_TTS_PROVIDER?: string;
   SPEECH_VOICE_ID?: string;
@@ -108,6 +109,9 @@ export class PodcastContainer extends DurableObject<Env> {
           AIXY_API_KEY: this.env.AIXY_API_KEY,
           AIXY_MCP_TOKEN: this.env.AIXY_MCP_TOKEN,
           AIXY_MODEL: this.env.AIXY_MODEL ?? "aixy/podcast-agent",
+          // Empty keeps each stage's own cap. It is a floor for every request, so raise it only
+          // for a route that settles on a reasoning target (see the README).
+          AIXY_MAX_TOKENS: this.env.AIXY_MAX_TOKENS ?? "",
           AIXY_WEB_PROVIDER: this.env.AIXY_WEB_PROVIDER ?? "",
           AIXY_TTS_PROVIDER: this.env.AIXY_TTS_PROVIDER ?? "",
           SPEECH_VOICE_ID: this.env.SPEECH_VOICE_ID ?? "",
