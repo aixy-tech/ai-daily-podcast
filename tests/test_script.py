@@ -60,3 +60,20 @@ async def test_script_budget_leaves_a_reasoning_target_room_to_think_before_it_a
 
     assert llm.max_tokens is not None
     assert llm.max_tokens >= 16000
+
+
+async def test_the_episode_title_comes_from_the_date_not_from_the_model():
+    """On 2026-12-16 the model titled the episode after its lead story. The show's titles are
+    always 'Hoy es <weekday> <day> de <month>', like every episode before it."""
+    instructions = await ProductionSkill.load(SkillDocuments(), SKILL_NAME)
+    selection, _ = _lineup()
+
+    script = await write_script(
+        ScriptLLM(),
+        selection,
+        day=date(2026, 12, 16),
+        settings=Settings(),
+        instructions=instructions,
+    )
+
+    assert script.title == "Hoy es Miércoles 16 de Diciembre"

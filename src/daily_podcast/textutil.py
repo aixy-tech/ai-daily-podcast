@@ -29,6 +29,16 @@ def spanish_date(day: date) -> str:
     return f"{_WEEKDAYS_ES[day.weekday()]}, {day.day} de {_MONTHS_ES[day.month - 1]} de {day.year}"
 
 
+def episode_title(day: date) -> str:
+    """``date(2026, 12, 16)`` → ``"Hoy es Miércoles 16 de Diciembre"``.
+
+    The show has always titled its episodes this way, so the title comes from the date and not
+    from the model.
+    """
+    weekday = _WEEKDAYS_ES[day.weekday()].capitalize()
+    return f"Hoy es {weekday} {day.day} de {_MONTHS_ES[day.month - 1].capitalize()}"
+
+
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 

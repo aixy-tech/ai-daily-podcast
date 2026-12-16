@@ -3,6 +3,7 @@ from datetime import date
 import pytest
 
 from daily_podcast.textutil import (
+    episode_title,
     extract_json,
     pack_chunks,
     sanitize_for_tts,
@@ -11,6 +12,22 @@ from daily_podcast.textutil import (
     title_similarity,
     truncate,
 )
+
+
+@pytest.mark.parametrize(
+    ("day", "title"),
+    [
+        # Titles the show has always had (the Spotify for Creators back catalogue).
+        (date(2025, 2, 17), "Hoy es Lunes 17 de Febrero"),
+        (date(2025, 3, 3), "Hoy es Lunes 3 de Marzo"),
+        (date(2025, 3, 14), "Hoy es Viernes 14 de Marzo"),
+        (date(2025, 3, 12), "Hoy es Miércoles 12 de Marzo"),
+        (date(2026, 12, 15), "Hoy es Martes 15 de Diciembre"),
+        (date(2026, 12, 16), "Hoy es Miércoles 16 de Diciembre"),
+    ],
+)
+def test_episode_title_is_hoy_es_weekday_day_de_month(day, title):
+    assert episode_title(day) == title
 
 
 def test_spanish_date_uses_spanish_names():
