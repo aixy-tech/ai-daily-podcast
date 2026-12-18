@@ -14,9 +14,9 @@ from daily_podcast.textutil import episode_title, sanitize_for_tts, spanish_date
 WORDS_PER_STORY = 110
 WORDS_OVERHEAD = 160
 # The cap only bounds the answer (about 2,700 tokens for ten stories), it never forces one that
-# long. The rest is room for a routing target that thinks before it answers: with 8,000 the
-# route settled on one that spent all of it on reasoning and returned no script.
-SCRIPT_MAX_TOKENS = 16_000
+# long. The rest is room for a routing target that thinks before it answers: 'ergo' needs 18,000
+# to 21,000 tokens, so 8,000 (2026-12-16) and 16,000 (12-17, 12-18) ran out without a script.
+SCRIPT_MAX_TOKENS = 32_000
 
 
 def _story_payload(story: Story) -> dict[str, object]:

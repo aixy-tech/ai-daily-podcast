@@ -49,8 +49,9 @@ async def test_script_intro_direction_and_default_show_name_come_from_the_remote
 
 
 async def test_script_budget_leaves_a_reasoning_target_room_to_think_before_it_answers():
-    """On 2026-12-16 the route settled on a reasoning target that spent all 8000 tokens thinking
-    and returned no script; every retry failed the same way. With 12000 or more it answered."""
+    """The route settles on a reasoning target ('ergo') that thinks for about 18,000 tokens before
+    it writes the 2,700-token script. 8,000 (2026-12-16) and 16,000 (2026-12-17 and 12-18) ran
+    out; 32,000 answered."""
     tools = SkillDocuments()
     instructions = await ProductionSkill.load(tools, SKILL_NAME)
     selection, _ = _lineup()
@@ -59,7 +60,7 @@ async def test_script_budget_leaves_a_reasoning_target_room_to_think_before_it_a
     await write_script(llm, selection, day=DAY, settings=Settings(), instructions=instructions)
 
     assert llm.max_tokens is not None
-    assert llm.max_tokens >= 16000
+    assert llm.max_tokens >= 32_000
 
 
 async def test_the_episode_title_comes_from_the_date_not_from_the_model():

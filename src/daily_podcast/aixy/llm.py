@@ -7,6 +7,7 @@ recorded so every run reports what Aixy actually chose.
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, TypeVar, cast
@@ -22,7 +23,15 @@ from daily_podcast.textutil import extract_json
 
 M = TypeVar("M", bound=BaseModel)
 
+log = logging.getLogger(__name__)
+
 SESSION_HEADER = "X-Aixy-Session-ID"
+
+# A reasoning routing target spends an unpredictable share of the budget thinking before it
+# answers: the script stage needed 18,000 to 21,000 tokens for a 2,700-token script. When one
+# runs out, the request is repeated with double the budget, up to this ceiling. A larger budget
+# is also a different request, so the gateway does not replay the empty answer it stored.
+MAX_REASONING_BUDGET = 64_000
 
 
 class AixyInferenceError(PodcastError):
@@ -99,9 +108,38 @@ class AixyLLM:
         budget = max_tokens or 0
         if self._settings.max_tokens:
             budget = max(budget, self._settings.max_tokens)
-        if budget:
-            kwargs["max_tokens"] = budget
-            max_tokens = budget
+        while True:
+            if budget:
+                kwargs["max_tokens"] = budget
+            response = await self._request(messages, kwargs)
+            choice = response.choices[0]
+            text = (choice.message.content or "").strip()
+            outcome = getattr(choice, "finish_reason", None)
+            if text or outcome != "length" or not budget or budget >= MAX_REASONING_BUDGET:
+                break
+            budget = min(budget * 2, MAX_REASONING_BUDGET)
+            log.warning(
+                "%r resolved to %r, which spent the budget on reasoning; asking again with %d",
+                self.model,
+                getattr(response, "model", "?"),
+                budget,
+            )
+        max_tokens = budget
+        message = choice.message
+        if not text and outcome == "length":
+            # Reasoning targets (deepseek-v4*, glm-5*, ergo) spend the whole budget on
+            # ``reasoning_content`` and finish before writing an answer: the pipeline then parses
+            # an empty string and fails somewhere unrelated. Fail here, with the real cause.
+            raise AixyInferenceError(
+                f"{self.model!r} resolved to {getattr(response, 'model', '?')!r}, which used all "
+                f"{max_tokens or 'its'} tokens on reasoning and returned no content. Point the "
+                "routing model at a non-reasoning target (qwen-flash, claude-haiku) or raise "
+                "AIXY_MAX_TOKENS."
+            )
+        return message
+
+    async def _request(self, messages: list[dict[str, Any]], kwargs: dict[str, Any]) -> Any:
+        """One Chat Completions call, with the gateway's failures named and the usage counted."""
         try:
             # Plain dicts keep the agent loop provider-agnostic (e.g. reasoning_content echoes).
             response = await self._client.chat.completions.create(
@@ -124,20 +162,7 @@ class AixyLLM:
         self.usage.record(response)
         if not response.choices:
             raise AixyInferenceError(f"{self.model!r} returned no choices")
-        choice = response.choices[0]
-        message = choice.message
-        text = (message.content or "").strip()
-        if not text and getattr(choice, "finish_reason", None) == "length":
-            # Reasoning targets (deepseek-v4*, glm-5*) spend the whole budget on
-            # ``reasoning_content`` and finish before writing an answer: the pipeline then parses
-            # an empty string and fails somewhere unrelated. Fail here, with the real cause.
-            raise AixyInferenceError(
-                f"{self.model!r} resolved to {getattr(response, 'model', '?')!r}, which used all "
-                f"{max_tokens or 'its'} tokens on reasoning and returned no content. Point the "
-                "routing model at a non-reasoning target (qwen-flash, claude-haiku) or raise "
-                "AIXY_MAX_TOKENS."
-            )
-        return message
+        return response
 
     async def complete_json(
         self,
