@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import time
-import uuid
 from collections.abc import Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
@@ -114,7 +113,9 @@ class EpisodeRun:
         self.notify = notify or (lambda stage, message: None)
         self.workspace = Workspace(settings.output_dir, options.day)
         self.report = RunReport(
-            session_id=f"podcast-{options.day.isoformat()}-{uuid.uuid4().hex[:8]}",
+            # One session per episode day, not per process: on Cloudflare every stage and every
+            # retry is its own process, and they must all land in the same Aixy session.
+            session_id=f"podcast-{options.day.isoformat()}",
             day=options.day,
             started_at=datetime.now(UTC),
         )

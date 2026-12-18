@@ -42,7 +42,8 @@ The agent asks Aixy for four things and nothing else:
   with no code change and no redeploy. The speech model and the argument names are inferred from
   the discovered action's own schema, so nothing in the repo says which provider answered.
   `AIXY_WEB_PROVIDER` / `AIXY_TTS_PROVIDER` only pin one when an account has several.
-- **Visibility per run.** Each run prints its Aixy session id, the number of model calls and the
+- **Visibility per run.** Each run prints its Aixy session id (`podcast-<date>`, the same for
+  every stage and retry of that day's episode), the number of model calls and the
   tokens used, broken down by routed model, and records them in `run.json`.
 
 ## Requirements
