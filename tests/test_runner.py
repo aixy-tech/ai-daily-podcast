@@ -507,3 +507,18 @@ def test_checkpoints_are_written_atomically(tmp_path):
     ws = Workspace(tmp_path, DAY)
     ws.write_text(Workspace.SCRIPT_TEXT, "hola")
     assert [p.name for p in ws.dir.iterdir()] == [Workspace.SCRIPT_TEXT]
+
+
+def test_every_process_of_an_episode_day_shares_one_aixy_session(tmp_path):
+    """The Worker starts one process per stage and per retry; Activity must show one session per
+    episode, not one per process (2026-12-18 produced 13 for a single episode)."""
+    settings = Settings(output_dir=tmp_path, aixy_api_key="k")
+    first = EpisodeRun(settings, RunOptions(day=DAY))
+    retry = EpisodeRun(settings, RunOptions(day=DAY, until=Stage.SELECT))
+    next_day = EpisodeRun(settings, RunOptions(day=date(2026, 11, 21)))
+
+    assert first.report.session_id == retry.report.session_id == "podcast-2026-11-20"
+    assert next_day.report.session_id == "podcast-2026-11-21"
+    # and it is what goes on the wire with every model request
+    assert first.llm._client.default_headers["X-Aixy-Session-ID"] == "podcast-2026-11-20"
+    assert retry.llm._client.default_headers["X-Aixy-Session-ID"] == "podcast-2026-11-20"
