@@ -8,7 +8,13 @@
   "compatibility_date": "2026-11-26",
   "upload_source_maps": true,
   "observability": {
-    "enabled": true
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": false
+    }
   },
   // One episode per weekday. Cron times are UTC: 06:00 UTC is 07:00 in Madrid in winter, 08:00 in summer.
   // Use day names: Cloudflare numbers the weekdays from 1 = Sunday, so "1-5" would mean Sunday to Thursday.
