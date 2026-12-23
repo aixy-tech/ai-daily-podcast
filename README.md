@@ -45,6 +45,11 @@ The agent asks Aixy for four things and nothing else:
 - **Visibility per run.** Each run prints its Aixy session id (`podcast-<date>`, the same for
   every stage and retry of that day's episode), the number of model calls and the
   tokens used, broken down by routed model, and records them in `run.json`.
+- **What a run teaches, for the next ones.** Warnings, failed actions and failed stages are
+  noted in the episode's `warnings.txt`. After publishing, one small agent may propose at most two
+  durable facts to Aixy team memory with `aixy_memory`, in project scope; news is never one, and
+  most days there is nothing to propose. Aixy consolidates them once a day and adds what is
+  committed to the project's next requests. A memory failure never fails an episode.
 
 ## Requirements
 

@@ -37,6 +37,7 @@ class Workspace:
     SHOW_NOTES = "episode.md"
     EPISODE_META = "episode.json"
     REPORT = "run.json"
+    WARNINGS = "warnings.txt"
 
     def __init__(self, root: Path, day: date) -> None:
         self.day = day

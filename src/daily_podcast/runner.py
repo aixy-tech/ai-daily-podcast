@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Callable
@@ -19,6 +20,7 @@ from daily_podcast.errors import CheckpointError, PodcastError
 from daily_podcast.models import ArticleSet, AudioManifest, Script, Selection, StorySet
 from daily_podcast.pipeline.classify import classify
 from daily_podcast.pipeline.gather import gather
+from daily_podcast.pipeline.learn import RunWarnings, learn, noting
 from daily_podcast.pipeline.publish import (
     audio_seconds,
     episode_meta,
@@ -41,6 +43,8 @@ from daily_podcast.workspace import Workspace
 log = logging.getLogger(__name__)
 
 VOICE = "audio/voice.json"
+# A published episode never waits longer than this for what it taught.
+LEARN_SECONDS = 300
 
 
 class Stage(StrEnum):
@@ -112,6 +116,7 @@ class EpisodeRun:
         self.options = options
         self.notify = notify or (lambda stage, message: None)
         self.workspace = Workspace(settings.output_dir, options.day)
+        self._warnings = RunWarnings(self.workspace)
         self.report = RunReport(
             # One session per episode day, not per process: on Cloudflare every stage and every
             # retry is its own process, and they must all land in the same Aixy session.
@@ -145,7 +150,9 @@ class EpisodeRun:
         try:
             async with AsyncExitStack() as stack:
                 self._stack = stack
-                await self._run_stages()
+                with noting(self._warnings):
+                    await self._run_stages()
+                await self._learn()
         finally:
             self.workspace.write_json(Workspace.REPORT, self.report.as_dict(self._llm))
         return self.report
@@ -171,7 +178,11 @@ class EpisodeRun:
 
     async def _timed(self, stage: Stage, step: Callable[[], Any]) -> None:
         started = time.monotonic()
-        detail = await step()
+        try:
+            detail = await step()
+        except Exception as exc:
+            self._warnings.add(f"The {stage} stage failed: {exc}")
+            raise
         if self.report.stages.get(stage, {}).get("status") == "cached":
             return  # _cached recorded it: do not overwrite it with "done"
         self.report.stages[stage] = {
@@ -179,6 +190,22 @@ class EpisodeRun:
             "seconds": round(time.monotonic() - started, 1),
             **(detail or {}),
         }
+
+    async def _learn(self) -> None:
+        """After a publish that did real work, keep what the day taught. Never fails the run."""
+        published = self.report.stages.get(Stage.PUBLISH, {})
+        if published.get("status") != "done":
+            return
+        warnings = self._warnings.read()
+        if not warnings:
+            return
+        try:
+            # Opened outside the timeout: the MCP session outlives it.
+            tools = await self._tools_session()
+            async with asyncio.timeout(LEARN_SECONDS):
+                published["learnings"] = await learn(self.llm, tools, warnings)
+        except Exception as exc:
+            log.warning("Could not keep what this run taught: %s", exc)
 
     async def _run_stages(self) -> None:
         steps = {

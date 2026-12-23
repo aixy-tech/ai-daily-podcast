@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -12,6 +13,7 @@ from daily_podcast.errors import PodcastError
 from daily_podcast.textutil import truncate
 
 Handler = Callable[[dict[str, Any]], Awaitable[Any]]
+log = logging.getLogger(__name__)
 
 
 class AgentError(PodcastError):
@@ -178,6 +180,8 @@ def gateway_tools(
             raise ToolInputError(str(exc)) from exc
         if observe is not None:
             observe(name, out)
+        if out.is_error:
+            log.warning("%s failed: %s", name, truncate(out.text, 300))
         text = truncate(out.text, max_chars)
         return f"ERROR: {text}" if out.is_error else text
 

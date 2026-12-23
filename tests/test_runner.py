@@ -522,3 +522,42 @@ def test_every_process_of_an_episode_day_shares_one_aixy_session(tmp_path):
     # and it is what goes on the wire with every model request
     assert first.llm._client.default_headers["X-Aixy-Session-ID"] == "podcast-2026-11-20"
     assert retry.llm._client.default_headers["X-Aixy-Session-ID"] == "podcast-2026-11-20"
+
+
+async def test_a_publish_keeps_its_learnings_and_never_fails_because_of_them(tmp_path, monkeypatch):
+    run = seeded(tmp_path, fresh=False)
+    run.options.until = Stage.PUBLISH
+    run.workspace.save(
+        Workspace.SCRIPT,
+        Script(title="T", segments=[ScriptSegment(kind="intro", text="Hola")]),
+    )
+    run.workspace.save(
+        Workspace.AUDIO_MANIFEST,
+        AudioManifest(
+            action="acme.generate_speech",
+            chunks=[AudioChunk(index=1, file="part-001.mp3", characters=4)],
+        ),
+    )
+    run.workspace.write_text(Workspace.EPISODE, "existing episode")
+    run.workspace.write_text(Workspace.SHOW_NOTES, "# T\n")
+    run.workspace.write_text(Workspace.WARNINGS, "Source X: skipped (403)\n")
+    asked: list[list[str]] = []
+
+    async def session():
+        return object()
+
+    async def broken(llm, tools, warnings):
+        asked.append(warnings)
+        raise RuntimeError("memory is down")
+
+    monkeypatch.setattr(run, "_tools_session", session)
+    monkeypatch.setattr("daily_podcast.runner.learn", broken)
+    monkeypatch.setattr(type(run), "llm", property(lambda self: None))
+
+    await run.run()
+
+    # The publish itself adds its own warnings (the fake audio has no duration).
+    assert asked[0][0] == "Source X: skipped (403)"
+    assert run.report.stages[Stage.PUBLISH]["status"] == "done"
+    assert "learnings" not in run.report.stages[Stage.PUBLISH]
+    assert run.workspace.has(Workspace.EPISODE_META)
