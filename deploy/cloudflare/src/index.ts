@@ -46,6 +46,7 @@ export interface Env extends PublicEnv {
   PODCAST_CONTAINER: DurableObjectNamespace<PodcastContainer>;
   EPISODE_WORKFLOW: Workflow<EpisodeParams>;
   AIXY_API_KEY: string;
+  AIXY_API_KEY_ID?: string;
   AIXY_MCP_TOKEN: string;
   AIXY_MODEL?: string;
   AIXY_MAX_TOKENS?: string;
@@ -107,6 +108,7 @@ export class PodcastContainer extends DurableObject<Env> {
         enableInternet: true,
         env: {
           AIXY_API_KEY: this.env.AIXY_API_KEY,
+          AIXY_API_KEY_ID: this.env.AIXY_API_KEY_ID ?? "",
           AIXY_MCP_TOKEN: this.env.AIXY_MCP_TOKEN,
           AIXY_MODEL: this.env.AIXY_MODEL ?? "aixy/podcast-agent",
           // Empty keeps each stage's own cap. It is a floor for every request, so raise it only

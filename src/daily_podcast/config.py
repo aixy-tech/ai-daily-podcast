@@ -22,6 +22,8 @@ class ConfigError(PodcastError):
 @dataclass(frozen=True)
 class Settings:
     aixy_api_key: str | None = field(default=None, repr=False)
+    aixy_api_key_id: str | None = None
+    """Non-secret ID of AIXY_API_KEY (X-Aixy-API-Key-ID), so MCP tool calls join its session."""
     aixy_mcp_token: str | None = field(default=None, repr=False)
     aixy_base_url: str = DEFAULT_BASE_URL
     aixy_mcp_url: str = DEFAULT_MCP_URL
@@ -66,6 +68,7 @@ class Settings:
 
         return cls(
             aixy_api_key=get("AIXY_API_KEY"),
+            aixy_api_key_id=get("AIXY_API_KEY_ID"),
             aixy_mcp_token=get("AIXY_MCP_TOKEN"),
             aixy_base_url=get("AIXY_BASE_URL") or DEFAULT_BASE_URL,
             aixy_mcp_url=get("AIXY_MCP_URL") or DEFAULT_MCP_URL,

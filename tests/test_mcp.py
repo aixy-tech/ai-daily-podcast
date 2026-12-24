@@ -469,3 +469,78 @@ async def test_aixy_skills_rejects_oversized_documents_without_echoing_content()
         await tools.aixy_skills("daily-podcast-production")
 
     assert "xxxxx" not in str(caught.value)
+
+
+async def test_mcp_requests_carry_the_session_and_optional_api_key_id_headers(monkeypatch):
+    seen_headers: list[dict[str, str]] = []
+    real_async_client = httpx2.AsyncClient
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen_headers.append(dict(request.headers))
+        if request.method != "POST":
+            return httpx2.Response(405)
+        body = json.loads(request.content)
+        method = body.get("method")
+        if method == "notifications/initialized":
+            return httpx2.Response(202)
+        req_id = body["id"]
+        if method == "initialize":
+            result = {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "aixy", "version": "0.1.0"},
+            }
+            return httpx2.Response(200, json={"jsonrpc": "2.0", "id": req_id, "result": result})
+        if method == "tools/list":
+            result = {"tools": [{"name": "aixy_connections", "inputSchema": {"type": "object"}}]}
+            return httpx2.Response(200, json={"jsonrpc": "2.0", "id": req_id, "result": result})
+        assert method == "tools/call"
+        result = {"content": [{"type": "text", "text": "[]"}], "isError": False}
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": req_id, "result": result})
+
+    monkeypatch.setattr(
+        httpx2,
+        "AsyncClient",
+        lambda **kwargs: real_async_client(**kwargs, transport=httpx2.MockTransport(handler)),
+    )
+
+    with_key = Settings(
+        aixy_mcp_token="mcp-tok",
+        aixy_api_key_id="00000000-0000-0000-0000-000000000004",
+    )
+    async with AixyTools(with_key, session_id="podcast-2026-11-20") as tools:
+        assert await tools.connections() == []
+
+    assert seen_headers
+    for headers in seen_headers:
+        assert headers["x-aixy-session-id"] == "podcast-2026-11-20"
+        assert headers["x-aixy-api-key-id"] == "00000000-0000-0000-0000-000000000004"
+
+    seen_headers.clear()
+    without_key = Settings(aixy_mcp_token="mcp-tok")
+    async with AixyTools(without_key, session_id="podcast-2026-11-20") as tools:
+        assert await tools.connections() == []
+
+    assert seen_headers
+    for headers in seen_headers:
+        assert headers["x-aixy-session-id"] == "podcast-2026-11-20"
+        assert "x-aixy-api-key-id" not in headers
+
+    seen_headers.clear()
+    async with AixyTools(with_key) as tools:
+        assert await tools.connections() == []
+
+    for headers in seen_headers:
+        assert "x-aixy-session-id" not in headers
+        assert "x-aixy-api-key-id" not in headers
+
+
+async def test_unavailable_correlation_key_points_to_aixy_api_key_id():
+    session = ScriptedSession(MCPError(-32002, "The correlation key is unavailable"))
+    tools = AixyTools(
+        Settings(aixy_api_key_id="00000000-0000-0000-0000-000000000004"),
+        session_id="podcast-2026-11-20",
+        session=session,  # type: ignore[arg-type]
+    )
+    with pytest.raises(AixyToolError, match="AIXY_API_KEY_ID"):
+        await tools.call_helper(SEARCH, {"query": "x"})

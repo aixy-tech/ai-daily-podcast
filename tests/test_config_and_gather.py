@@ -45,6 +45,21 @@ def test_the_web_provider_is_optional_and_discovered_by_default():
     assert Settings.from_env({"AIXY_WEB_PROVIDER": "exa"}).web_provider == "exa"
 
 
+def test_aixy_api_key_id_is_optional_and_forwarded_by_the_worker():
+    assert Settings.from_env({}).aixy_api_key_id is None
+    assert Settings.from_env({"AIXY_API_KEY_ID": "  "}).aixy_api_key_id is None
+    assert (
+        Settings.from_env(
+            {"AIXY_API_KEY_ID": "00000000-0000-0000-0000-000000000004"}
+        ).aixy_api_key_id
+        == "00000000-0000-0000-0000-000000000004"
+    )
+
+    root = Path(__file__).parents[1]
+    worker = (root / "deploy/cloudflare/src/index.ts").read_text()
+    assert 'AIXY_API_KEY_ID: this.env.AIXY_API_KEY_ID ?? ""' in worker
+
+
 def test_the_remote_skill_is_configurable_and_the_show_name_has_no_local_default():
     settings = Settings.from_env({})
     assert settings.skill_name == "daily-podcast-production"

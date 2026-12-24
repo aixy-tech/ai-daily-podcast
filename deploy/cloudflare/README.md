@@ -146,7 +146,7 @@ Everything that makes it *this* show is configuration, not code:
   model-stage references, `show.json` and the show-notes template. MCP reads the package but never
   writes it. There is no local prompt-template directory or fallback.
 - **`vars` in `wrangler.jsonc`** — `PODCAST_SKILL`, optional `PODCAST_NAME` override, `AIXY_MODEL`, optional
-  `AIXY_MAX_TOKENS` (a floor for every request's completion budget), `AIXY_WEB_PROVIDER`, `AIXY_TTS_PROVIDER`, `CONTAINER_INSTANCE`, and the cron expression.
+  `AIXY_MAX_TOKENS` (a floor for every request's completion budget), optional `AIXY_API_KEY_ID` (non-secret ID of `AIXY_API_KEY` to merge MCP calls into its session when both credentials belong to the same user), `AIXY_WEB_PROVIDER`, `AIXY_TTS_PROVIDER`, `CONTAINER_INSTANCE`, and the cron expression.
 - **Aixy side** — the routing model's targets, the connected web connector and the TTS connector.
   The pipeline names capabilities, never providers. The show name comes from the remote
   `references/show.json` unless `PODCAST_NAME` is explicitly set.
