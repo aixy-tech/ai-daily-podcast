@@ -43,8 +43,11 @@ The agent asks Aixy for four things and nothing else:
   the discovered action's own schema, so nothing in the repo says which provider answered.
   `AIXY_WEB_PROVIDER` / `AIXY_TTS_PROVIDER` only pin one when an account has several.
 - **Visibility per run.** Each run prints its Aixy session id (`podcast-<date>`, the same for
-  every stage and retry of that day's episode), the number of model calls and the
-  tokens used, broken down by routed model, and records them in `run.json`.
+  every stage and retry of that day's episode) and sends it on both model and MCP requests,
+  along with the number of model calls and the tokens used, broken down by routed model, and
+  records them in `run.json`. Set `AIXY_API_KEY_ID` (the non-secret ID of `AIXY_API_KEY`) when
+  both credentials belong to the same user to merge model and MCP calls into a single session in
+  Aixy Activity.
 - **What a run teaches, for the next ones.** Warnings, failed actions and failed stages are
   noted in the episode's `warnings.txt`. After publishing, one small agent may propose at most two
   durable facts to Aixy team memory with `aixy_memory`, in project scope; news is never one, and

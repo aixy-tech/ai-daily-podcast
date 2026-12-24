@@ -24,6 +24,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 
 from daily_podcast import __version__
+from daily_podcast.aixy.llm import SESSION_HEADER
 from daily_podcast.config import Settings
 from daily_podcast.errors import PodcastError
 
@@ -31,6 +32,7 @@ SEARCH = "aixy_search_tools"
 EXECUTE = "aixy_execute_tool"
 CONNECTIONS = "aixy_connections"
 SKILLS = "aixy_skills"
+API_KEY_ID_HEADER = "X-Aixy-API-Key-ID"
 MAX_SKILL_DOCUMENT_BYTES = 100_000
 
 _URL = re.compile(r"https?://[^\s\"'<>)\]]+")
@@ -189,12 +191,29 @@ class AixyTools:
     #: the refusal is usually a short saturation window on one connector.
     execute_retry_delays: tuple[float, ...] = (2, 5, 10)
 
-    def __init__(self, settings: Settings, *, session: ClientSession | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        session_id: str | None = None,
+        session: ClientSession | None = None,
+    ) -> None:
         self._settings = settings
+        self.session_id = session_id.strip() if session_id and session_id.strip() else None
         self._session = session
         self._stack: AsyncExitStack | None = None
         self._described: dict[str, Action] = {}
         self.helpers: dict[str, types.Tool] = {}
+
+    def _http_headers(self) -> dict[str, str]:
+        headers = {"Authorization": f"Bearer {self._settings.aixy_mcp_token}"}
+        if self.session_id:
+            # Correlates MCP tool calls with the run's session in Aixy → Activity → Sessions.
+            headers[SESSION_HEADER] = self.session_id
+            if self._settings.aixy_api_key_id:
+                # Merges MCP tool calls into the inference key's session instead of a tool-only one.
+                headers[API_KEY_ID_HEADER] = self._settings.aixy_api_key_id
+        return headers
 
     async def __aenter__(self) -> Self:
         if self._session is None:
@@ -202,7 +221,7 @@ class AixyTools:
             stack = AsyncExitStack()
             try:
                 http = httpx2.AsyncClient(
-                    headers={"Authorization": f"Bearer {self._settings.aixy_mcp_token}"},
+                    headers=self._http_headers(),
                     # Provider actions such as text-to-speech can take minutes to answer.
                     timeout=httpx2.Timeout(30, read=600),
                 )
@@ -261,7 +280,16 @@ class AixyTools:
                     "and the Aixy MCP connection.",
                     transient=_is_transient(_describe(exc)),
                 ) from None
-            raise AixyToolError(f"{name} failed: {_describe(exc)}") from exc
+            detail = _describe(exc)
+            if (
+                self._settings.aixy_api_key_id
+                and "correlation key is unavailable" in detail.lower()
+            ):
+                raise AixyToolError(
+                    f"{name} failed: {detail}. Check AIXY_API_KEY_ID: it must be an active key ID "
+                    "belonging to the same user, organization and project as AIXY_MCP_TOKEN."
+                ) from exc
+            raise AixyToolError(f"{name} failed: {detail}") from exc
         if not isinstance(result, types.CallToolResult):
             if name == SKILLS:
                 raise AixyToolError(

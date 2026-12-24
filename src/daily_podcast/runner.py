@@ -166,7 +166,9 @@ class EpisodeRun:
         """
         if self._tools is None:
             assert self._stack is not None
-            self._tools = await self._stack.enter_async_context(AixyTools(self.settings))
+            self._tools = await self._stack.enter_async_context(
+                AixyTools(self.settings, session_id=self.report.session_id)
+            )
         return self._tools
 
     async def _instruction_set(self) -> ProductionSkill:

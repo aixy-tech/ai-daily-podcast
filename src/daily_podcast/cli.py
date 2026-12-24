@@ -211,7 +211,7 @@ def doctor(
             check(f"model {settings.model}", True, f"→ {resolved}: {message.content!r}")
         if settings.aixy_mcp_token:
             try:
-                async with AixyTools(settings) as tools:
+                async with AixyTools(settings, session_id="doctor") as tools:
                     check("Aixy MCP", True, ", ".join(tools.helpers))
                     try:
                         speech = await discover_speech_action(tools, settings)
