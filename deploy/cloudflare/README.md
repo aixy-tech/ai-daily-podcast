@@ -47,8 +47,8 @@ On the first deploy, pass the two secrets with it: put `AIXY_API_KEY` and `AIXY_
 `.dev.vars` (ignored by Git) and run `npm run deploy -- --secrets-file .dev.vars`. Later deploys keep
 them; to change one, deploy again with `--secrets-file`, or edit it in the dashboard.
 
-Then trigger an episode (with a custom domain attached, `workersDev` is off and only the cron
-starts one):
+Then trigger an episode (with a custom domain attached, `workersDev` is off, so there is no `/run`
+URL):
 
 ```bash
 curl "https://ai-daily-podcast.<your-subdomain>.workers.dev/run?date=$(date -u +%F)"
