@@ -45,7 +45,7 @@ npm run deploy
 
 On the first deploy, pass the two secrets with it: put `AIXY_API_KEY` and `AIXY_MCP_TOKEN` in
 `.dev.vars` (ignored by Git) and run `npm run deploy -- --secrets-file .dev.vars`. Later deploys keep
-them. To change one, `npx cf workers secrets update <name> --worker ai-daily-podcast`.
+them; to change one, deploy again with `--secrets-file`, or edit it in the dashboard.
 
 Then trigger an episode (with a custom domain attached, `workersDev` is off and only the cron
 starts one):
