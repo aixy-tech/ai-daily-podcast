@@ -6,7 +6,7 @@
  * feed, which is why the episode is only listed once its audio *and* its `episode.json` exist.
  */
 
-/** The non-secret settings that describe the show. They live in `vars` in wrangler.jsonc. */
+/** The non-secret settings that describe the show. They live in text bindings in cloudflare.config.ts. */
 export interface FeedSettings {
   /** Public https origin of the feed and the audio, e.g. https://podcast.example.com. */
   PUBLIC_URL?: string;

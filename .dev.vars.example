@@ -1,3 +1,4 @@
-# For `npx wrangler dev` on your laptop. `wrangler deploy` uses Worker secrets instead.
+# For `npm run dev` on your laptop, and for the first deploy:
+# `npm run deploy -- --secrets-file .dev.vars`. Later deploys keep the Worker secrets.
 AIXY_API_KEY=
 AIXY_MCP_TOKEN=

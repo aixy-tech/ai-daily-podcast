@@ -13,5 +13,11 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["deploy/cloudflare/src/**/*.ts", "deploy/cloudflare/test/**/*.ts"]
+  "include": [
+    "cloudflare.config.ts",
+    "wrangler.config.ts",
+    "deploy/cloudflare/src/**/*.ts",
+    "deploy/cloudflare/test/**/*.ts",
+    ".cloudflare/types"
+  ]
 }
