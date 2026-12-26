@@ -33,18 +33,26 @@ bucket, builds the image and deploys. Then add the two secrets in the dashboard
 
 ### From a laptop
 
+The deployment is described in `cloudflare.config.ts` and driven with the
+[Cloudflare CLI `cf`](https://developers.cloudflare.com/cf/). Docker must be running: it builds the
+image.
+
 ```bash
 npm install
-npx wrangler secret put AIXY_API_KEY
-npx wrangler secret put AIXY_MCP_TOKEN
-npx wrangler deploy          # builds the image with Docker, so Docker must be running
+npx cf auth login
+npm run deploy
 ```
 
-Then trigger an episode:
+On the first deploy, pass the two secrets with it: put `AIXY_API_KEY` and `AIXY_MCP_TOKEN` in
+`.dev.vars` (ignored by Git) and run `npm run deploy -- --secrets-file .dev.vars`. Later deploys keep
+them. To change one, `npx cf workers secrets update <name> --worker ai-daily-podcast`.
+
+Then trigger an episode (with a custom domain attached, `workersDev` is off and only the cron
+starts one):
 
 ```bash
 curl "https://ai-daily-podcast.<your-subdomain>.workers.dev/run?date=$(date -u +%F)"
-npx wrangler workflows instances describe episode-workflow episode-$(date -u +%F)
+npx cf workflows instances get episode-$(date -u +%F) --workflow-name episode-workflow
 ```
 
 The first deploy needs a few minutes before the container answers: the image is being provisioned.
@@ -71,17 +79,17 @@ While `PUBLIC_URL` is empty nothing is locked down and nothing is public.
    name (apps cache by filename; bump the number when you change it):
 
    ```bash
-   npx wrangler r2 object put ai-daily-podcast-episodes/feed/cover-v1.jpg \
-     --file cover.jpg --content-type image/jpeg --remote
+   npx cf r2 objects put feed/cover-v1.jpg --bucket-name ai-daily-podcast-episodes \
+     --file cover.jpg --content-type image/jpeg
    ```
 
-3. **Fill the `vars` in `wrangler.jsonc`**: `PUBLIC_URL` (`https://podcast.example.com`),
+3. **Fill the text bindings in `cloudflare.config.ts`**: `PUBLIC_URL` (`https://podcast.example.com`),
    `FEED_TITLE`, `FEED_DESCRIPTION`, `FEED_AUTHOR`, `FEED_EMAIL`, `FEED_COVER`
    (`feed/cover-v1.jpg`). `FEED_EMAIL` is public in the feed: Spotify mails its ownership code
    there, so use an inbox you can read. These texts are what listeners see, so write them as show
    copy, not as production notes.
-4. **Attach the hostname**: uncomment `routes` in `wrangler.jsonc` with the same host as
-   `PUBLIC_URL`, then `npx wrangler deploy`. Wrangler creates the DNS record and the certificate.
+4. **Attach the hostname**: set `domains` in `cloudflare.config.ts` to the same host as
+   `PUBLIC_URL`, then `npm run deploy`. Cloudflare creates the DNS record and the certificate.
 5. **Check the feed** before submitting it. Until the settings are complete, `/feed.xml` answers
    503 and names what is missing, or that the cover is not in R2.
 
@@ -145,7 +153,7 @@ Everything that makes it *this* show is configuration, not code:
 - **Aixy → Agents → Skills** — edit and publish `daily-podcast-production`: the root guidance,
   model-stage references, `show.json` and the show-notes template. MCP reads the package but never
   writes it. There is no local prompt-template directory or fallback.
-- **`vars` in `wrangler.jsonc`** — `PODCAST_SKILL`, optional `PODCAST_NAME` override, `AIXY_MODEL`, optional
+- **Text bindings in `cloudflare.config.ts`** — `PODCAST_SKILL`, optional `PODCAST_NAME` override, `AIXY_MODEL`, optional
   `AIXY_MAX_TOKENS` (a floor for every request's completion budget), optional `AIXY_API_KEY_ID` (non-secret ID of `AIXY_API_KEY` to merge MCP calls into its session when both credentials belong to the same user), `AIXY_WEB_PROVIDER`, `AIXY_TTS_PROVIDER`, `CONTAINER_INSTANCE`, and the cron expression.
 - **Aixy side** — the routing model's targets, the connected web connector and the TTS connector.
   The pipeline names capabilities, never providers. The show name comes from the remote

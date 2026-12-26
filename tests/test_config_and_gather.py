@@ -73,11 +73,11 @@ def test_the_remote_skill_is_configurable_and_the_show_name_has_no_local_default
 def test_cloudflare_does_not_inject_a_local_show_name_or_hide_the_skill_setting():
     root = Path(__file__).parents[1]
     worker = (root / "deploy/cloudflare/src/index.ts").read_text()
-    wrangler = (root / "wrangler.jsonc").read_text()
+    config = (root / "cloudflare.config.ts").read_text()
 
     assert 'PODCAST_NAME: this.env.PODCAST_NAME ?? ""' in worker
     assert 'PODCAST_SKILL: this.env.PODCAST_SKILL ?? ""' in worker
-    assert '"PODCAST_NAME":' not in wrangler
+    assert "PODCAST_NAME:" not in config
 
 
 def test_the_speech_provider_and_model_are_discovered_unless_pinned():

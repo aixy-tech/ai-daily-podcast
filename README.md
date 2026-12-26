@@ -182,7 +182,7 @@ src/daily_podcast/
 assets/        intro jingle
 docs/          architecture diagram of the first version
 deploy/cloudflare/   Worker, Workflow and container image for the Cloudflare deployment
-wrangler.jsonc       what the Deploy to Cloudflare button reads
+cloudflare.config.ts what `cf` deploys and the Deploy to Cloudflare button reads
 ```
 
 ## Development

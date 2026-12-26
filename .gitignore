@@ -58,3 +58,5 @@ npm-debug.log*
 *.swp
 *.swo
 .DS_Store
+
+.cloudflare/

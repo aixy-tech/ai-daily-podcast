@@ -1,5 +1,5 @@
 # The image IS this repository: the pipeline runs unmodified, with ffmpeg available for pydub.
-# Build context is the repository root (see build_context in wrangler.jsonc).
+# Build context is the repository root (see buildContext in cloudflare.config.ts).
 FROM python:3.12-slim
 
 # pydub shells out to ffmpeg to master the episode from the generated chunks.
