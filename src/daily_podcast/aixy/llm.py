@@ -10,8 +10,10 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any, TypeVar, cast
 
+import httpx2
 import openai
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
@@ -32,6 +34,14 @@ SESSION_HEADER = "X-Aixy-Session-ID"
 # runs out, the request is repeated with double the budget, up to this ceiling. A larger budget
 # is also a different request, so the gateway does not replay the empty answer it stored.
 MAX_REASONING_BUDGET = 64_000
+
+# A routing target must start responding within its timeout (120 s at most). Without streaming that
+# covers the whole answer, and even a streamed Gemini answer stays silent until the model has
+# finished thinking, unless it is asked for its thought summaries. With them the response starts
+# in seconds, so a long answer can keep its full reasoning.
+THOUGHT_SUMMARIES = {
+    "extra_body": {"google": {"thinking_config": {"include_thoughts": True}}},
+}
 
 
 class AixyInferenceError(PodcastError):
@@ -97,8 +107,15 @@ class AixyLLM:
         *,
         tools: list[dict[str, Any]] | None = None,
         max_tokens: int | None = None,
+        stream: bool = False,
     ) -> Any:
-        """Send one Chat Completions request and return the assistant message."""
+        """Send one Chat Completions request and return the assistant message.
+
+        ``stream`` is for long text answers: it keeps a target that thinks for minutes inside the
+        route's response timeout. It returns text only, so it cannot be combined with ``tools``.
+        """
+        if stream and tools:
+            raise ValueError("a streamed request returns text only; it cannot offer tools")
         kwargs: dict[str, Any] = {}
         if tools:
             kwargs["tools"] = tools
@@ -111,7 +128,7 @@ class AixyLLM:
         while True:
             if budget:
                 kwargs["max_tokens"] = budget
-            response = await self._request(messages, kwargs)
+            response = await self._request(messages, kwargs, stream=stream)
             choice = response.choices[0]
             text = (choice.message.content or "").strip()
             outcome = getattr(choice, "finish_reason", None)
@@ -138,15 +155,20 @@ class AixyLLM:
             )
         return message
 
-    async def _request(self, messages: list[dict[str, Any]], kwargs: dict[str, Any]) -> Any:
+    async def _request(
+        self, messages: list[dict[str, Any]], kwargs: dict[str, Any], *, stream: bool = False
+    ) -> Any:
         """One Chat Completions call, with the gateway's failures named and the usage counted."""
         try:
             # Plain dicts keep the agent loop provider-agnostic (e.g. reasoning_content echoes).
-            response = await self._client.chat.completions.create(
-                model=self.model,
-                messages=cast("list[ChatCompletionMessageParam]", messages),
-                **kwargs,
-            )
+            if stream:
+                response = await self._streamed(messages, kwargs)
+            else:
+                response = await self._client.chat.completions.create(
+                    model=self.model,
+                    messages=cast("list[ChatCompletionMessageParam]", messages),
+                    **kwargs,
+                )
         except openai.NotFoundError as exc:
             raise AixyInferenceError(
                 f"Aixy could not resolve model {self.model!r}: {exc.message}. "
@@ -158,11 +180,53 @@ class AixyLLM:
             ) from exc
         except openai.APIConnectionError as exc:
             raise AixyInferenceError(f"Could not reach the Aixy gateway: {exc}") from exc
+        except (openai.APIError, httpx2.HTTPError) as exc:
+            # Once a stream has started, the SDK neither retries nor wraps transport failures.
+            raise AixyInferenceError(f"{self.model!r} stopped mid-answer: {exc}") from exc
 
         self.usage.record(response)
         if not response.choices:
             raise AixyInferenceError(f"{self.model!r} returned no choices")
         return response
+
+    async def _streamed(self, messages: list[dict[str, Any]], kwargs: dict[str, Any]) -> Any:
+        """Stream one text answer and return it in the shape of a complete response."""
+        request: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            **kwargs,
+        }
+        create = cast(Any, self._client.chat.completions.create)
+        try:
+            chunks = await create(**request, extra_body=THOUGHT_SUMMARIES)
+        except openai.BadRequestError as exc:
+            # The route decides the provider, and one that is not Gemini may refuse the option.
+            log.info("%r refused thought summaries, asking without them: %s", self.model, exc)
+            chunks = await create(**request)
+
+        parts: list[str] = []
+        model = usage = finish_reason = None
+        async for chunk in chunks:
+            model = chunk.model or model
+            usage = chunk.usage or usage
+            if not chunk.choices:
+                continue
+            choice = chunk.choices[0]
+            finish_reason = choice.finish_reason or finish_reason
+            extra = (choice.delta.model_extra or {}).get("extra_content") or {}
+            is_thought = (extra.get("google") or {}).get("thought")
+            if choice.delta.content and not is_thought:
+                parts.append(choice.delta.content)
+        if finish_reason is None:
+            raise AixyInferenceError(f"{self.model!r} stopped mid-answer: the stream was cut short")
+        message = SimpleNamespace(content="".join(parts), tool_calls=None)
+        return SimpleNamespace(
+            model=model,
+            usage=usage,
+            choices=[SimpleNamespace(message=message, finish_reason=finish_reason)],
+        )
 
     async def complete_json(
         self,
@@ -172,6 +236,7 @@ class AixyLLM:
         schema: type[M],
         attempts: int = 2,
         max_tokens: int | None = None,
+        stream: bool = False,
     ) -> M:
         """Ask for a JSON reply and validate it, feeding validation errors back once."""
         messages: list[dict[str, Any]] = [
@@ -180,7 +245,7 @@ class AixyLLM:
         ]
         last_error: Exception | None = None
         for _ in range(attempts):
-            message = await self.chat(messages, max_tokens=max_tokens)
+            message = await self.chat(messages, max_tokens=max_tokens, stream=stream)
             text = message.content or ""
             try:
                 return schema.model_validate(extract_json(text))

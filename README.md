@@ -161,11 +161,16 @@ without opening MCP.
 `AIXY_MODEL` (default `aixy/podcast-agent`) is a routing model, and the models behind it decide
 whether a run can finish:
 
-- **Point it at non-reasoning targets** (`qwen-flash`, `claude-haiku`). Reasoning targets
-  (`deepseek-v4*`, `glm-5.3`) spend the whole token budget on `reasoning_content`: the gateway
-  returns empty `content`, and with a real reading step (tools plus a 10–26 KB tool result) they
-  reason past the 30 s per-target timeout, so every target fails and the run dies with
+- **Non-reasoning targets are the simplest choice** (`qwen-flash`, `claude-haiku`). Some reasoning
+  targets (`deepseek-v4*`, `glm-5.3`) spend the whole token budget on `reasoning_content`: the
+  gateway returns empty `content`, and with a real reading step (tools plus a 10–26 KB tool result)
+  they reason past the 30 s default per-target timeout, so every target fails and the run dies with
   `502 - Every eligible routing target failed`.
+- **Gemini on Vertex works with its full reasoning.** Set the timeout of every target to 120 s, the
+  maximum. The script needs two to five minutes, so that stage streams its answer and asks for
+  thought summaries: the response starts in seconds and the timeout no longer applies. In the tool
+  steps the pipeline returns the `thought_signature` that Gemini attaches to each tool call; without
+  it the next step fails with HTTP 400.
 - A `502` from the route is therefore usually a configuration signal, not a transient one:
   re-check the target list before retrying.
 

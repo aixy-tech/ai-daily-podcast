@@ -84,3 +84,18 @@ async def test_the_agent_still_sees_discovery_next_to_its_terminal_tool():
         tools=[*gateway_tools(GatewayFake(), provider={"exa"}, max_chars=200), submit_tool()],
     )
     assert llm.specs[0] == [SEARCH, EXECUTE, "submit"]
+
+
+async def test_a_tool_call_goes_back_with_the_signature_the_model_attached():
+    """Gemini signs every tool call and answers HTTP 400 to a next step without the signature."""
+    signature = {"google": {"thought_signature": "c2lnbmVk"}}
+    signed = call("look")
+    signed.model_extra = {"extra_content": signature}
+    llm = ScriptedLLM(signed, call("look"), call("submit"))
+    look = LocalTool("look", "Look.", {"type": "object", "properties": {}}, _echo)
+
+    await run_agent(llm, system="read", user="go", tools=[look, submit_tool()])
+
+    first, second = [m["tool_calls"][0] for m in llm.messages[2] if m["role"] == "assistant"]
+    assert first["extra_content"] == signature
+    assert "extra_content" not in second  # other providers attach nothing, so nothing is sent

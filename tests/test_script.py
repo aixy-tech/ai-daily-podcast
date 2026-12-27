@@ -17,12 +17,16 @@ class ScriptLLM:
     def __init__(self) -> None:
         self.system = ""
         self.max_tokens: int | None = None
+        self.stream = False
         self.model = "test"
         self.usage = SimpleNamespace(as_dict=lambda: {})
 
-    async def complete_json(self, *, system, user, schema, attempts=2, max_tokens=None):
+    async def complete_json(
+        self, *, system, user, schema, attempts=2, max_tokens=None, stream=False
+    ):
         self.system = system
         self.max_tokens = max_tokens
+        self.stream = stream
         return Script(title="Remote title", segments=[ScriptSegment(kind="intro", text="Hola")])
 
 
@@ -61,6 +65,8 @@ async def test_script_budget_leaves_a_reasoning_target_room_to_think_before_it_a
 
     assert llm.max_tokens is not None
     assert llm.max_tokens >= 32_000
+    # Thinking that long outlasts the route's response timeout unless the answer is streamed.
+    assert llm.stream
 
 
 async def test_the_episode_title_comes_from_the_date_not_from_the_model():

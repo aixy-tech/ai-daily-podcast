@@ -44,8 +44,8 @@ export default defineConfig({
       // Optional non-secret ID of AIXY_API_KEY (X-Aixy-API-Key-ID), so MCP calls join the model
       // session instead of forming a separate tool-only one; must belong to AIXY_MCP_TOKEN's user.
       AIXY_API_KEY_ID: bindings.text(""),
-      // The routing model that serves every stage. Point its targets at non-reasoning models
-      // (qwen-flash, claude-haiku) or the run dies with 502 — see the README.
+      // The routing model that serves every stage. Its targets decide whether a run can finish:
+      // see "Routing model targets" in the README before pointing it at a reasoning model.
       AIXY_MODEL: bindings.text("aixy/podcast-agent"),
       // The remote skill owns the show name; PODCAST_NAME is only an explicit override.
       PODCAST_SKILL: bindings.text("daily-podcast-production"),
