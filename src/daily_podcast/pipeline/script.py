@@ -72,6 +72,9 @@ async def write_script(
         user=build_brief(selection, day),
         schema=Script,
         max_tokens=SCRIPT_MAX_TOKENS,
+        # A target that reasons in depth needs two to five minutes for the script, more than the
+        # route waits for a response to start.
+        stream=True,
     )
     # Titles are always "Hoy es <weekday> <day> de <month>": the date decides, not the model.
     return clean_script(script).model_copy(update={"title": episode_title(day)})

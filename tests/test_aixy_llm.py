@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 
+import httpx2
+import openai
 import pytest
 
 from daily_podcast.aixy.llm import AixyInferenceError, AixyLLM
@@ -137,3 +140,86 @@ def test_a_budget_that_is_enough_is_asked_once(monkeypatch):
     asyncio.run(llm.chat([{"role": "user", "content": "hola"}], max_tokens=1_200))
 
     assert asked == [1_200]
+
+
+def _chunk(
+    content: str | None = None, *, thought: bool = False, finish_reason: str | None = None
+) -> SimpleNamespace:
+    extra = {"extra_content": {"google": {"thought": True}}} if thought else {}
+    delta = SimpleNamespace(content=content, model_extra=extra)
+    return SimpleNamespace(
+        model="google/gemini-4-hydrogen",
+        usage=None,
+        choices=[SimpleNamespace(delta=delta, finish_reason=finish_reason)],
+    )
+
+
+def _streaming_client(
+    *chunks: SimpleNamespace | Exception, refuses_thoughts: bool = False
+) -> tuple[SimpleNamespace, list[dict[str, object]]]:
+    asked: list[dict[str, object]] = []
+
+    async def stream() -> AsyncIterator[SimpleNamespace]:
+        for chunk in chunks:
+            if isinstance(chunk, Exception):
+                raise chunk
+            yield chunk
+
+    class Completions:
+        async def create(self, **kwargs: object) -> AsyncIterator[SimpleNamespace]:
+            asked.append(kwargs)
+            if refuses_thoughts and "extra_body" in kwargs:
+                response = httpx2.Response(400, request=httpx2.Request("POST", "https://aixy.test"))
+                raise openai.BadRequestError("unknown field", response=response, body=None)
+            return stream()
+
+    return SimpleNamespace(chat=SimpleNamespace(completions=Completions())), asked
+
+
+USAGE = SimpleNamespace(
+    model=None, usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5), choices=[]
+)
+
+
+def test_a_streamed_answer_leaves_the_thought_summaries_out_and_counts_the_usage():
+    client, asked = _streaming_client(
+        _chunk("**Planning**", thought=True),
+        _chunk("ho"),
+        _chunk("la", finish_reason="stop"),
+        USAGE,
+    )
+    llm = _llm(client)
+
+    message = asyncio.run(llm.chat([{"role": "user", "content": "hola"}], stream=True))
+
+    assert message.content == "hola"
+    assert asked[0]["stream"] is True
+    assert "include_thoughts" in str(asked[0]["extra_body"])
+    assert llm.usage.completion_tokens == 5
+    assert llm.usage.models == {"google/gemini-4-hydrogen": 1}
+
+
+def test_a_provider_that_refuses_thought_summaries_is_asked_without_them():
+    client, asked = _streaming_client(_chunk("hola", finish_reason="stop"), refuses_thoughts=True)
+
+    message = asyncio.run(_llm(client).chat([{"role": "user", "content": "hola"}], stream=True))
+
+    assert message.content == "hola"
+    assert ["extra_body" in request for request in asked] == [True, False]
+
+
+@pytest.mark.parametrize("ending", [[], [httpx2.ReadError("connection lost")]])
+def test_a_stream_that_is_cut_short_fails_instead_of_returning_half_an_answer(ending):
+    client, _ = _streaming_client(_chunk('{"title": "Hoy'), *ending)
+
+    with pytest.raises(AixyInferenceError, match="stopped mid-answer"):
+        asyncio.run(_llm(client).chat([{"role": "user", "content": "hola"}], stream=True))
+
+
+def test_a_streamed_request_cannot_offer_tools():
+    client, asked = _streaming_client()
+
+    with pytest.raises(ValueError, match="cannot offer tools"):
+        asyncio.run(_llm(client).chat([], tools=[{"type": "function"}], stream=True))
+
+    assert asked == []

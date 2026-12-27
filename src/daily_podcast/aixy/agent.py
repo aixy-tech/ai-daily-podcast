@@ -44,18 +44,25 @@ class LocalTool:
         }
 
 
+def _tool_call(call: Any) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "id": call.id,
+        "type": "function",
+        "function": {"name": call.function.name, "arguments": call.function.arguments},
+    }
+    # Gemini signs each tool call with the reasoning behind it (extra_content.google.
+    # thought_signature) and rejects the next step with HTTP 400 when the signature is missing.
+    extra = (getattr(call, "model_extra", None) or {}).get("extra_content")
+    if extra:
+        entry["extra_content"] = extra
+    return entry
+
+
 def _assistant_message(message: Any) -> dict[str, Any]:
     entry: dict[str, Any] = {"role": "assistant", "content": message.content or ""}
     calls = [call for call in (message.tool_calls or []) if call.type == "function"]
     if calls:
-        entry["tool_calls"] = [
-            {
-                "id": call.id,
-                "type": "function",
-                "function": {"name": call.function.name, "arguments": call.function.arguments},
-            }
-            for call in calls
-        ]
+        entry["tool_calls"] = [_tool_call(call) for call in calls]
     # Reasoning models served through Chat Completions may need their reasoning echoed back.
     reasoning = (getattr(message, "model_extra", None) or {}).get("reasoning_content")
     if reasoning:
