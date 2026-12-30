@@ -53,9 +53,10 @@ export default defineConfig({
       // Both empty: Aixy's discovery picks the connected provider that serves each capability.
       AIXY_WEB_PROVIDER: bindings.text(""),
       AIXY_TTS_PROVIDER: bindings.text(""),
-      // The host's voice and the speech model, forwarded to the container. Empty lets the
-      // pipeline pick a voice itself and use the provider's default model.
+      // The host's voice, co-host voice (two-voice conversation), and the speech model,
+      // forwarded to the container. Empty lets the pipeline pick voices itself.
       SPEECH_VOICE_ID: bindings.text("HfvB83WfJmz9muzlBPPN"),
+      SPEECH_COHOST_VOICE_ID: bindings.text("cJ9DlPzdKzPVRkzaS9eY"),
       SPEECH_MODEL: bindings.text("eleven_v4"),
 
       // The podcast feed (see deploy/cloudflare/README.md → "Publish to Spotify"). While any of

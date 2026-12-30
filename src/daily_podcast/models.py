@@ -126,10 +126,26 @@ class Selection(BaseModel):
     good_news: Story | None = None
 
 
+Speaker = Literal["host", "cohost"]
+
+
 class ScriptSegment(BaseModel):
     kind: Literal["intro", "story", "transition", "outro"]
     text: str
     story_url: str | None = None
+    speaker: Speaker | None = None
+
+
+class DialogueSegment(BaseModel):
+    speaker: Speaker
+    kind: Literal["intro", "story", "transition", "outro"]
+    text: str
+    story_url: str | None = None
+
+
+class DialogueScript(BaseModel):
+    title: str
+    segments: list[DialogueSegment] = Field(min_length=1)
 
 
 class Script(BaseModel):
@@ -137,18 +153,25 @@ class Script(BaseModel):
     segments: list[ScriptSegment] = Field(min_length=1)
 
     def as_text(self) -> str:
-        return "\n\n".join(segment.text for segment in self.segments)
+        lines = [
+            f"[{segment.speaker}] {segment.text}" if segment.speaker else segment.text
+            for segment in self.segments
+        ]
+        return "\n\n".join(lines)
 
 
 class AudioChunk(BaseModel):
     index: int
     file: str
     characters: int
+    speaker: Speaker | None = None
+    gap_ms: int | None = None
 
 
 class AudioManifest(BaseModel):
     action: str
     voice_id: str | None = None
+    cohost_voice_id: str | None = None
     model_id: str | None = None
     flow_id: str | None = None
     chunks: list[AudioChunk]

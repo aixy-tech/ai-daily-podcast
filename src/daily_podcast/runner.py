@@ -31,6 +31,7 @@ from daily_podcast.pipeline.script import write_script
 from daily_podcast.pipeline.select import editorial_pass, runners_up, select
 from daily_podcast.pipeline.voice import (
     Voice,
+    choose_cohost_voice,
     choose_voice,
     has_paid_audio_state,
     reset_audio,
@@ -43,6 +44,7 @@ from daily_podcast.workspace import Workspace
 log = logging.getLogger(__name__)
 
 VOICE = "audio/voice.json"
+COHOST_VOICE = "audio/cohost_voice.json"
 # A published episode never waits longer than this for what it taught.
 LEARN_SECONDS = 300
 
@@ -75,6 +77,7 @@ class RunOptions:
     intro: Path | None = None
     sources_filter: list[str] = field(default_factory=list)
     regenerate_audio: bool = False  # forget generated speech: spends the provider's credits
+    dialogue: bool | None = None  # None delegates to Settings.dialogue
 
 
 @dataclass
@@ -309,18 +312,28 @@ class EpisodeRun:
             return True
         return previous != selection
 
+    def _is_dialogue(self) -> bool:
+        return self.settings.dialogue if self.options.dialogue is None else self.options.dialogue
+
     async def _script(self) -> dict[str, Any] | None:
         if self._cached(Stage.SCRIPT, Workspace.SCRIPT):
             return None
         selection = self.workspace.load(Workspace.SELECTION, Selection)
         instructions = await self._instruction_set()
-        self.notify(Stage.SCRIPT, "writing the script with audio tags")
+        dialogue = self._is_dialogue()
+        self.notify(
+            Stage.SCRIPT,
+            "writing a two-host dialogue script"
+            if dialogue
+            else "writing the script with audio tags",
+        )
         script = await write_script(
             self.llm,
             selection,
             day=self.options.day,
             settings=self.settings,
             instructions=instructions,
+            dialogue=dialogue,
         )
         self.workspace.save(Workspace.SCRIPT, script)
         self.workspace.write_text(Workspace.SCRIPT_TEXT, script.as_text() + "\n")
@@ -359,12 +372,39 @@ class EpisodeRun:
             self.notify(Stage.VOICE, "choosing a host voice through Aixy")
             voice = await choose_voice(self.llm, tools, self.settings, instructions=instructions)
             self.workspace.save(VOICE, voice)
+
+        cohost_voice: Voice | None = None
+        if any(segment.speaker == "cohost" for segment in script.segments):
+            cohost_voice = (
+                self.workspace.load(COHOST_VOICE, Voice)
+                if self.workspace.has(COHOST_VOICE) and not self.options.fresh
+                else None
+            )
+            if (
+                cohost_voice is not None
+                and not cohost_voice.catalog_verified
+                and not legacy_resume
+                and cohost_voice.voice_id != self.settings.cohost_voice_id
+            ):
+                cohost_voice = None
+            if cohost_voice is None:
+                self.notify(Stage.VOICE, "choosing a co-host voice through Aixy")
+                cohost_voice = await choose_cohost_voice(
+                    self.llm,
+                    tools,
+                    self.settings,
+                    instructions=instructions,
+                    host_voice_id=voice.voice_id,
+                )
+                self.workspace.save(COHOST_VOICE, cohost_voice)
+
         model = self.settings.tts_model or "the discovered provider's default model"
         self.notify(Stage.VOICE, f"generating speech with {model}")
         manifest = await synthesize(
             tools,
             script,
             voice,
+            cohost_voice=cohost_voice,
             audio_dir=self.workspace.audio_dir,
             settings=self.settings,
             allow_new=not legacy_resume,
@@ -372,7 +412,13 @@ class EpisodeRun:
         self.workspace.save(Workspace.AUDIO_MANIFEST, manifest)
         # Notes still match the unchanged script, but the mastered audio no longer matches.
         self.workspace.discard(Workspace.EPISODE, Workspace.EPISODE_META)
-        return {"chunks": len(manifest.chunks), "voice": voice.name or voice.voice_id}
+        summary: dict[str, Any] = {
+            "chunks": len(manifest.chunks),
+            "voice": voice.name or voice.voice_id,
+        }
+        if cohost_voice is not None:
+            summary["cohost_voice"] = cohost_voice.name or cohost_voice.voice_id
+        return summary
 
     async def _publish(self) -> dict[str, Any] | None:
         episode_path = self.workspace.path(Workspace.EPISODE)

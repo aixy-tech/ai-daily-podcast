@@ -84,9 +84,24 @@ def test_the_speech_provider_and_model_are_discovered_unless_pinned():
     settings = Settings.from_env({})
     assert settings.tts_provider is None
     assert settings.tts_model is None
+    assert settings.cohost_voice_id is None
+    assert settings.dialogue is False
     assert Settings.from_env({"AIXY_TTS_PROVIDER": "cartesia"}).tts_provider == "cartesia"
     assert Settings.from_env({"SPEECH_MODEL": "m1"}).tts_model == "m1"
     assert Settings.from_env({"SPEECH_VOICE_ID": "v1"}).voice_id == "v1"
+
+
+def test_cohost_voice_enables_dialogue_unless_explicitly_disabled():
+    with_cohost = Settings.from_env({"SPEECH_COHOST_VOICE_ID": "v2"})
+    assert with_cohost.cohost_voice_id == "v2"
+    assert with_cohost.dialogue is True
+
+    disabled = Settings.from_env({"SPEECH_COHOST_VOICE_ID": "v2", "PODCAST_DIALOGUE": "false"})
+    assert disabled.cohost_voice_id == "v2"
+    assert disabled.dialogue is False
+
+    with pytest.raises(ConfigError, match="PODCAST_DIALOGUE"):
+        Settings.from_env({"PODCAST_DIALOGUE": "maybe"})
 
 
 def test_the_old_elevenlabs_variable_names_still_work_as_aliases():

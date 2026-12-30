@@ -30,6 +30,16 @@ class MasteringError(PodcastError):
     """The episode audio could not be assembled."""
 
 
+def _trim_silence(segment: Any, *, silence_thresh: float = -45.0, pad_ms: int = 25) -> Any:
+    from pydub.silence import detect_leading_silence
+
+    lead = detect_leading_silence(segment, silence_threshold=silence_thresh)
+    trail = detect_leading_silence(segment.reverse(), silence_threshold=silence_thresh)
+    start = max(0, lead - pad_ms)
+    end = max(start + 1, len(segment) - max(0, trail - pad_ms))
+    return segment[start:end]
+
+
 def master_episode(
     manifest: AudioManifest, *, audio_dir: Path, target: Path, intro: Path | None
 ) -> Path:
@@ -42,9 +52,14 @@ def master_episode(
         episode += AudioSegment.from_file(intro)[: int(INTRO_SECONDS * 1000)]
     elif intro is not None:
         log.warning("Intro jingle %s not found: publishing the episode without it", intro)
-    gap = AudioSegment.silent(duration=GAP_MS)
+    default_gap = AudioSegment.silent(duration=GAP_MS)
     for chunk in sorted(manifest.chunks, key=lambda c: c.index):
-        episode += AudioSegment.from_file(audio_dir / chunk.file) + gap
+        clip = AudioSegment.from_file(audio_dir / chunk.file)
+        if chunk.gap_ms is not None:
+            clip = _trim_silence(clip)
+            episode += clip + AudioSegment.silent(duration=chunk.gap_ms)
+        else:
+            episode += clip + default_gap
     with tempfile.NamedTemporaryFile(
         dir=target.parent, prefix=f".{target.stem}.", suffix=".mp3", delete=False
     ) as temporary_file:

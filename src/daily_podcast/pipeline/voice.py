@@ -19,6 +19,7 @@ import hashlib
 import json
 import logging
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +40,7 @@ from daily_podcast.aixy.capabilities import resolve_action
 from daily_podcast.aixy.mcp import Action
 from daily_podcast.config import Settings
 from daily_podcast.errors import CheckpointError, PodcastError
-from daily_podcast.models import AudioChunk, AudioManifest, Script
+from daily_podcast.models import AudioChunk, AudioManifest, Script, ScriptSegment, Speaker
 from daily_podcast.skill import ProductionSkill
 from daily_podcast.textutil import pack_chunks
 from daily_podcast.workspace import atomic_write
@@ -72,6 +73,16 @@ MIN_POLL_SECONDS = 1.0
 MAX_POLL_SECONDS = 60.0
 MAX_POLL_ERRORS = 3  # consecutive failed status reads before giving up; the job is already paid
 MAX_AUDIO_BYTES = 200 * 1024 * 1024
+TURN_GAP_MS = 120
+TOPIC_GAP_MS = 350
+SYNTH_CONCURRENCY = 4
+
+
+@dataclass(frozen=True)
+class SpeechChunk:
+    text: str
+    speaker: Speaker | None = None
+    gap_ms: int | None = None
 
 
 class VoiceError(PodcastError):
@@ -129,15 +140,15 @@ async def discover_speech_action(tools: AixyTools, settings: Settings) -> Action
     )
 
 
-async def choose_voice(
+async def _select_voice(
     llm: AixyLLM,
     tools: AixyTools,
     settings: Settings,
     *,
     instructions: ProductionSkill,
+    user_prompt: str,
+    exclude_voice_ids: frozenset[str] = frozenset(),
 ) -> Voice:
-    if settings.voice_id:
-        return Voice(voice_id=settings.voice_id, reason="SPEECH_VOICE_ID")
     # The voice must belong to whoever will speak it: discover the generator first.
     generate = await discover_speech_action(tools, settings)
     provider = settings.tts_provider or generate.provider
@@ -165,12 +176,17 @@ async def choose_voice(
                 f"Voice ID {candidate.voice_id!r} was not returned by {list_voices}. "
                 "Run the voice-listing action and choose an exact ID from its response."
             )
+        if candidate.voice_id in exclude_voice_ids:
+            raise ToolInputError(
+                f"Voice ID {candidate.voice_id!r} is already used by the primary host. "
+                "Choose a contrasting second voice from the listing."
+            )
         return candidate.model_copy(update={"catalog_verified": True})
 
     return await run_agent(
         llm,
         system=instructions.prompt("voice", show_name=instructions.show_name(settings.show_name)),
-        user="Choose the host voice for today's episode.",
+        user=user_prompt,
         tools=[
             *gateway_tools(
                 tools,
@@ -188,6 +204,47 @@ async def choose_voice(
             ),
         ],
         max_steps=8,
+    )
+
+
+async def choose_voice(
+    llm: AixyLLM,
+    tools: AixyTools,
+    settings: Settings,
+    *,
+    instructions: ProductionSkill,
+) -> Voice:
+    if settings.voice_id:
+        return Voice(voice_id=settings.voice_id, reason="SPEECH_VOICE_ID")
+    return await _select_voice(
+        llm,
+        tools,
+        settings,
+        instructions=instructions,
+        user_prompt="Choose the host voice for today's episode.",
+    )
+
+
+async def choose_cohost_voice(
+    llm: AixyLLM,
+    tools: AixyTools,
+    settings: Settings,
+    *,
+    instructions: ProductionSkill,
+    host_voice_id: str,
+) -> Voice:
+    if settings.cohost_voice_id:
+        return Voice(voice_id=settings.cohost_voice_id, reason="SPEECH_COHOST_VOICE_ID")
+    return await _select_voice(
+        llm,
+        tools,
+        settings,
+        instructions=instructions,
+        user_prompt=(
+            "Choose a contrasting co-host voice in Spanish from Spain for today's "
+            "two-host conversational episode. Pick a different voice from the main host."
+        ),
+        exclude_voice_ids=frozenset({host_voice_id}),
     )
 
 
@@ -328,6 +385,42 @@ def chunk_script(script: Script, max_chars: int) -> list[str]:
     return pack_chunks((segment.text for segment in script.segments), max_chars)
 
 
+def _same_topic(left: ScriptSegment, right: ScriptSegment) -> bool:
+    if left.kind != right.kind:
+        return False
+    if left.kind in {"intro", "outro"}:
+        return True
+    return left.kind == "story" and left.story_url is not None and left.story_url == right.story_url
+
+
+def chunk_dialogue(script: Script, max_chars: int) -> list[SpeechChunk]:
+    """Group segments for synthesis: contiguous blocks by speaker when dialogue is active."""
+    if all(segment.speaker is None for segment in script.segments):
+        return [SpeechChunk(text=chunk) for chunk in chunk_script(script, max_chars)]
+
+    groups: list[tuple[Speaker, ScriptSegment, list[str]]] = []
+    for segment in script.segments:
+        speaker: Speaker = segment.speaker or "host"
+        if groups and groups[-1][0] == speaker and _same_topic(groups[-1][1], segment):
+            groups[-1][2].append(segment.text)
+        else:
+            groups.append((speaker, segment, [segment.text]))
+
+    chunks: list[SpeechChunk] = []
+    for idx, (speaker, rep_segment, texts) in enumerate(groups):
+        next_rep = groups[idx + 1][1] if idx + 1 < len(groups) else None
+        gap = (
+            TURN_GAP_MS
+            if next_rep is not None and _same_topic(rep_segment, next_rep)
+            else TOPIC_GAP_MS
+        )
+        packed = pack_chunks(texts, max_chars)
+        for piece_idx, piece in enumerate(packed):
+            piece_gap = TURN_GAP_MS if piece_idx + 1 < len(packed) else gap
+            chunks.append(SpeechChunk(text=piece, speaker=speaker, gap_ms=piece_gap))
+    return chunks
+
+
 def load_jobs(path: Path) -> dict[int, SpeechJob]:
     if not path.is_file():
         return {}
@@ -428,7 +521,9 @@ async def synthesize(
     *,
     audio_dir: Path,
     settings: Settings,
+    cohost_voice: Voice | None = None,
     allow_new: bool = True,
+    concurrency: int = SYNTH_CONCURRENCY,
 ) -> AudioManifest:
     # Aixy ties execution to actions selected by discovery in the same MCP session. Which
     # provider serves speech is Aixy's decision, not a name written here.
@@ -458,19 +553,25 @@ async def synthesize(
 
     jobs_file = audio_dir / "jobs.json"
     jobs = load_jobs(jobs_file)
-    texts = chunk_script(script, settings.tts_chunk_chars)
+    speech_chunks = chunk_dialogue(script, settings.tts_chunk_chars)
+    if any(chunk.speaker == "cohost" for chunk in speech_chunks) and cohost_voice is None:
+        raise VoiceError("Script has cohost turns, but no co-host voice is configured.")
     flow_id = next((job.flow_id for job in jobs.values()), None)
-    chunks: list[AudioChunk] = []
+    jobs_lock = asyncio.Lock()
+    results: dict[int, AudioChunk] = {}
 
-    async with httpx2.AsyncClient(follow_redirects=True, timeout=120) as http:
-        for index, text in enumerate(texts, start=1):
-            print_ = fingerprint(text, voice_id=voice.voice_id, model_id=model_id or "")
-            # The file name carries the fingerprint: audio for other text or another voice is
-            # never reused, and a stale part from an earlier script is simply ignored.
-            target = audio_dir / _part_name(index, print_)
-            if _has_audio(target):
-                log.info("Reusing %s", target.name)
-            else:
+    async def process_chunk(http: httpx2.AsyncClient, index: int, chunk: SpeechChunk) -> None:
+        nonlocal flow_id
+        active_voice = cohost_voice if chunk.speaker == "cohost" else voice
+        assert active_voice is not None
+        print_ = fingerprint(chunk.text, voice_id=active_voice.voice_id, model_id=model_id or "")
+        # The file name carries the fingerprint: audio for other text or another voice is
+        # never reused, and a stale part from an earlier script is simply ignored.
+        target = audio_dir / _part_name(index, print_)
+        if _has_audio(target):
+            log.info("Reusing %s", target.name)
+        else:
+            async with jobs_lock:
                 job = jobs.get(index)
                 if job is None or job.fingerprint != print_:
                     if not allow_new:
@@ -481,8 +582,8 @@ async def synthesize(
                         )
                     arguments = speech_arguments(
                         generate_action,
-                        text=text,
-                        voice_id=voice.voice_id,
+                        text=chunk.text,
+                        voice_id=active_voice.voice_id,
                         model_id=model_id,
                         flow_id=flow_id,  # keep the whole episode on one canvas when supported
                     )
@@ -494,23 +595,51 @@ async def synthesize(
                     flow_id = job.flow_id
                     jobs[index] = job
                     save_jobs(jobs_file, jobs)  # before polling: never pay twice
-                    log.info("Started chunk %d/%d (%d characters)", index, len(texts), len(text))
-                try:
-                    audio = await wait_for_audio(tools, http, job, action=status.name)
-                except SpeechFailedError:
-                    # The provider gave up on this job: drop it so a rerun generates the chunk
-                    # again instead of polling the dead job forever.
+                    log.info(
+                        "Started chunk %d/%d (%d characters)",
+                        index,
+                        len(speech_chunks),
+                        len(chunk.text),
+                    )
+            try:
+                audio = await wait_for_audio(tools, http, job, action=status.name)
+            except SpeechFailedError:
+                # The provider gave up on this job: drop it so a rerun generates the chunk
+                # again instead of polling the dead job forever.
+                async with jobs_lock:
                     del jobs[index]
                     save_jobs(jobs_file, jobs)
-                    raise
-                atomic_write(target, audio)
-                log.info("Saved %s", target.name)
-            chunks.append(AudioChunk(index=index, file=target.name, characters=len(text)))
+                raise
+            atomic_write(target, audio)
+            log.info("Saved %s", target.name)
+        results[index] = AudioChunk(
+            index=index,
+            file=target.name,
+            characters=len(chunk.text),
+            speaker=chunk.speaker,
+            gap_ms=chunk.gap_ms,
+        )
+
+    async with httpx2.AsyncClient(follow_redirects=True, timeout=120) as http:
+        if speech_chunks:
+            # Start and complete the first chunk so flow_id exists before fanning out.
+            await process_chunk(http, 1, speech_chunks[0])
+        if len(speech_chunks) > 1:
+            semaphore = asyncio.Semaphore(max(1, concurrency))
+
+            async def run_bounded(idx: int, chunk: SpeechChunk) -> None:
+                async with semaphore:
+                    await process_chunk(http, idx, chunk)
+
+            await asyncio.gather(
+                *(run_bounded(idx, chunk) for idx, chunk in enumerate(speech_chunks[1:], start=2))
+            )
 
     return AudioManifest(
         action=generate,
         voice_id=voice.voice_id,
+        cohost_voice_id=cohost_voice.voice_id if cohost_voice else None,
         model_id=model_id,
         flow_id=flow_id,
-        chunks=chunks,
+        chunks=[results[index] for index in range(1, len(speech_chunks) + 1)],
     )

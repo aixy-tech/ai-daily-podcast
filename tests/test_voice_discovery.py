@@ -156,3 +156,94 @@ async def test_a_schema_less_speech_stub_is_described_before_generating(tmp_path
     manifest = await voice.synthesize(tools, SCRIPT, VOICE, audio_dir=tmp_path, settings=Settings())
     assert manifest.action == GENERATE
     assert manifest.model_id == "acme-1"  # inferred once the stub was described
+
+
+async def test_cohost_voice_selection_excludes_primary_host_voice():
+    class DualVoiceGateway(GatewayFake):
+        async def call_helper(self, name, arguments):
+            if name == EXECUTE:
+                self.calls.append((name, arguments))
+                return ToolOutput(
+                    texts=[
+                        json.dumps(
+                            {
+                                "voices": [
+                                    {"voice_id": "host-voice", "name": "Host"},
+                                    {"voice_id": "cohost-voice", "name": "Cohost"},
+                                ]
+                            }
+                        )
+                    ]
+                )
+            return await super().call_helper(name, arguments)
+
+    tools = DualVoiceGateway(
+        search_by_query={
+            voice.GENERATE_QUERY: [GENERATE_ACTION],
+            voice.VOICES_QUERY: [VOICES_ACTION],
+            "list voices": [VOICES_ACTION],
+        }
+    )
+    llm = ScriptedLLM(
+        call(EXECUTE, {"name": VOICES, "arguments": {"languages": ["es"]}}),
+        call("choose_voice", {"voice_id": "host-voice", "name": "Host"}),
+        call("choose_voice", {"voice_id": "cohost-voice", "name": "Cohost"}),
+    )
+
+    instructions = await ProductionSkill.load(SkillDocuments(), SKILL_NAME)
+    selected = await voice.choose_cohost_voice(
+        llm, tools, Settings(), instructions=instructions, host_voice_id="host-voice"
+    )
+
+    assert selected.voice_id == "cohost-voice"
+    assert "already used by the primary host" in llm.messages[2][-1]["content"]
+
+
+async def test_dialogue_synthesis_routes_each_speaker_to_its_voice_and_sets_turn_gaps(tmp_path):
+    dialogue = Script(
+        title="t",
+        segments=[
+            ScriptSegment(speaker="host", kind="intro", text="Hola, esto es Buenos días."),
+            ScriptSegment(speaker="cohost", kind="intro", text="Buenos días, arrancamos."),
+            ScriptSegment(
+                speaker="host", kind="story", text="Primera noticia.", story_url="https://x/1"
+            ),
+            ScriptSegment(
+                speaker="cohost", kind="story", text="Dato clave.", story_url="https://x/1"
+            ),
+            ScriptSegment(
+                speaker="host", kind="story", text="Segunda noticia.", story_url="https://x/2"
+            ),
+            ScriptSegment(speaker="cohost", kind="outro", text="Hasta mañana."),
+        ],
+    )
+    tools = FakeTools()
+    cohost = voice.Voice(voice_id="V2", name="Nerea")
+
+    manifest = await voice.synthesize(
+        tools, dialogue, VOICE, cohost_voice=cohost, audio_dir=tmp_path, settings=Settings()
+    )
+
+    assert manifest.voice_id == "V1"
+    assert manifest.cohost_voice_id == "V2"
+    assert [(c.speaker, c.gap_ms) for c in manifest.chunks] == [
+        ("host", voice.TURN_GAP_MS),
+        ("cohost", voice.TOPIC_GAP_MS),
+        ("host", voice.TURN_GAP_MS),
+        ("cohost", voice.TOPIC_GAP_MS),
+        ("host", voice.TOPIC_GAP_MS),
+        ("cohost", voice.TOPIC_GAP_MS),
+    ]
+    gen_voices = [args["voice_id"] for name, args in tools.calls if name == GENERATE]
+    assert sorted(gen_voices) == ["V1", "V1", "V1", "V2", "V2", "V2"]
+
+
+async def test_dialogue_synthesis_fails_cleanly_without_cohost_voice(tmp_path):
+    dialogue = Script(
+        title="t",
+        segments=[ScriptSegment(speaker="cohost", kind="intro", text="Hola.")],
+    )
+    tools = FakeTools()
+    with pytest.raises(voice.VoiceError, match="co-host voice"):
+        await voice.synthesize(tools, dialogue, VOICE, audio_dir=tmp_path, settings=Settings())
+    assert tools.calls == []

@@ -89,6 +89,13 @@ def run(
         bool,
         typer.Option(help="Let an editorial agent review the lineup (one extra model call)."),
     ] = False,
+    dialogue: Annotated[
+        bool | None,
+        typer.Option(
+            "--dialogue/--no-dialogue",
+            help="Write and voice the episode as a two-host conversation (default: from env).",
+        ),
+    ] = None,
     regenerate_audio: Annotated[
         bool,
         typer.Option(help="Discard generated speech and generate it again (spends credits)."),
@@ -114,6 +121,7 @@ def run(
         until=until,
         fresh=fresh,
         editorial=editorial,
+        dialogue=dialogue,
         regenerate_audio=regenerate_audio,
         max_stories=max_stories,
         per_category=per_category,
