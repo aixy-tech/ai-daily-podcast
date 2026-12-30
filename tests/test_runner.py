@@ -656,3 +656,45 @@ async def test_runner_skips_low_relevance_filler_for_good_news(tmp_path):
     await run.run()
 
     assert run.workspace.load(Workspace.SELECTION, Selection).good_news is None
+
+
+async def test_runner_runs_dialogue_script_and_persists_cohost_voice(tmp_path):
+    from daily_podcast.models import DialogueScript, DialogueSegment
+    from daily_podcast.runner import COHOST_VOICE
+
+    run = EpisodeRun(
+        Settings(output_dir=tmp_path, voice_id="host-1", cohost_voice_id="cohost-2"),
+        RunOptions(day=DAY, until=Stage.VOICE, dialogue=True),
+    )
+    stories = StorySet(stories=[story("Noticia nacional", 5)])
+    run.workspace.save(
+        Workspace.ARTICLES, ArticleSet(articles=[s.article for s in stories.stories])
+    )
+    run.workspace.save(Workspace.STORIES, stories)
+    run._tools = FakeTools()
+
+    class DialogueLLM:
+        model = "test"
+        usage = SimpleNamespace(as_dict=lambda: {})
+
+        async def complete_json(
+            self, *, system, user, schema, attempts=2, max_tokens=None, stream=False
+        ):
+            assert schema is DialogueScript
+            return DialogueScript(
+                title="t",
+                segments=[
+                    DialogueSegment(speaker="host", kind="intro", text="Hola."),
+                    DialogueSegment(speaker="cohost", kind="outro", text="Adiós."),
+                ],
+            )
+
+    run._llm = DialogueLLM()
+    report = await run.run()
+
+    assert report.stages[Stage.VOICE]["cohost_voice"] == "cohost-2"
+    assert run.workspace.load(COHOST_VOICE, Voice).voice_id == "cohost-2"
+    manifest = run.workspace.load(Workspace.AUDIO_MANIFEST, AudioManifest)
+    assert manifest.voice_id == "host-1"
+    assert manifest.cohost_voice_id == "cohost-2"
+    assert [c.speaker for c in manifest.chunks] == ["host", "cohost"]

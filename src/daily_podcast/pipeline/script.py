@@ -7,7 +7,7 @@ from datetime import date
 
 from daily_podcast.aixy import AixyLLM
 from daily_podcast.config import Settings
-from daily_podcast.models import Script, ScriptSegment, Selection, Story
+from daily_podcast.models import DialogueScript, Script, ScriptSegment, Selection, Story
 from daily_podcast.skill import ProductionSkill
 from daily_podcast.textutil import episode_title, sanitize_for_tts, spanish_date
 
@@ -30,20 +30,28 @@ def _story_payload(story: Story) -> dict[str, object]:
     }
 
 
-def build_brief(selection: Selection, day: date) -> str:
+def build_brief(selection: Selection, day: date, *, dialogue: bool = False) -> str:
     brief: dict[str, object] = {
         "date": spanish_date(day),
         "stories": [_story_payload(story) for story in selection.stories],
     }
     if selection.good_news:
         brief["good_news"] = _story_payload(selection.good_news)
+    if dialogue:
+        brief["format"] = "two_host_dialogue"
+        brief["speakers"] = ["host", "cohost"]
     return json.dumps(brief, ensure_ascii=False, indent=2)
 
 
 def clean_script(script: Script) -> Script:
     """Strip anything a speech engine would read aloud instead of performing (SSML, Markdown)."""
     segments = [
-        ScriptSegment(kind=s.kind, text=sanitize_for_tts(s.text), story_url=s.story_url)
+        ScriptSegment(
+            kind=s.kind,
+            text=sanitize_for_tts(s.text),
+            story_url=s.story_url,
+            speaker=s.speaker,
+        )
         for s in script.segments
         if s.text.strip()
     ]
@@ -57,6 +65,7 @@ async def write_script(
     day: date,
     settings: Settings,
     instructions: ProductionSkill,
+    dialogue: bool = False,
 ) -> Script:
     story_count = len(selection.stories) + (1 if selection.good_news else 0)
     system = instructions.prompt(
@@ -66,14 +75,36 @@ async def write_script(
         segment_chars=min(settings.tts_chunk_chars, 1500),
         target_words=WORDS_OVERHEAD + WORDS_PER_STORY * story_count,
     )
-    script = await llm.complete_json(
-        system=system,
-        user=build_brief(selection, day),
-        schema=Script,
-        max_tokens=SCRIPT_MAX_TOKENS,
-        # A target that reasons in depth needs two to five minutes for the script, more than the
-        # route waits for a response to start.
-        stream=True,
-    )
+    user = build_brief(selection, day, dialogue=dialogue)
+    if dialogue:
+        raw = await llm.complete_json(
+            system=system,
+            user=user,
+            schema=DialogueScript,
+            max_tokens=SCRIPT_MAX_TOKENS,
+            # A target that reasons in depth needs two to five minutes for the script, more than
+            # the route waits for a response to start.
+            stream=True,
+        )
+        script = Script(
+            title=raw.title,
+            segments=[
+                ScriptSegment(
+                    kind=s.kind,
+                    text=s.text,
+                    story_url=s.story_url,
+                    speaker=s.speaker,
+                )
+                for s in raw.segments
+            ],
+        )
+    else:
+        script = await llm.complete_json(
+            system=system,
+            user=user,
+            schema=Script,
+            max_tokens=SCRIPT_MAX_TOKENS,
+            stream=True,
+        )
     # Titles are always "Hoy es <weekday> <day> de <month>": the date decides, not the model.
     return clean_script(script).model_copy(update={"title": episode_title(day)})

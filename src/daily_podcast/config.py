@@ -33,6 +33,8 @@ class Settings:
     tts_provider: str | None = None
     """Pin the speech connector. Empty: Aixy's discovery picks whichever provider serves speech."""
     voice_id: str | None = None
+    cohost_voice_id: str | None = None
+    dialogue: bool = False
     tts_model: str | None = None
     """Pin the speech model. Empty: the discovered action's own default or first offered model."""
     tts_chunk_chars: int = 4500
@@ -66,6 +68,20 @@ class Settings:
                 raise ConfigError(f"{name} must be at least {minimum}, got {value}")
             return value
 
+        def get_bool(name: str) -> bool | None:
+            raw = get(name)
+            if raw is None:
+                return None
+            lowered = raw.lower()
+            if lowered in {"1", "true", "yes", "on"}:
+                return True
+            if lowered in {"0", "false", "no", "off"}:
+                return False
+            raise ConfigError(f"{name} must be a boolean (true/false), got {raw!r}")
+
+        cohost_voice_id = get("SPEECH_COHOST_VOICE_ID")
+        dialogue_flag = get_bool("PODCAST_DIALOGUE")
+
         return cls(
             aixy_api_key=get("AIXY_API_KEY"),
             aixy_api_key_id=get("AIXY_API_KEY_ID"),
@@ -77,6 +93,8 @@ class Settings:
             tts_provider=get("AIXY_TTS_PROVIDER"),
             # SPEECH_* are the generic names; the ELEVENLABS_* ones keep working as aliases.
             voice_id=get("SPEECH_VOICE_ID") or get("ELEVENLABS_VOICE_ID"),
+            cohost_voice_id=cohost_voice_id,
+            dialogue=bool(cohost_voice_id) if dialogue_flag is None else dialogue_flag,
             tts_model=get("SPEECH_MODEL") or get("ELEVENLABS_MODEL"),
             tts_chunk_chars=get_int("TTS_CHUNK_CHARS", 4500, minimum=200),
             skill_name=get("PODCAST_SKILL") or DEFAULT_SKILL,

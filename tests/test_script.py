@@ -94,3 +94,53 @@ def test_script_brief_omits_news_outlet_names():
 
     assert '"source"' not in brief
     assert "Test" not in brief
+
+
+async def test_dialogue_script_uses_dialogue_schema_and_preserves_speakers():
+    from daily_podcast.models import DialogueScript, DialogueSegment
+
+    class DialogueLLM:
+        def __init__(self) -> None:
+            self.schema = None
+            self.user = ""
+
+        async def complete_json(
+            self, *, system, user, schema, attempts=2, max_tokens=None, stream=False
+        ):
+            self.schema = schema
+            self.user = user
+            return DialogueScript(
+                title="Ignored",
+                segments=[
+                    DialogueSegment(speaker="host", kind="intro", text="Hola, esto es Bitácora."),
+                    DialogueSegment(
+                        speaker="cohost",
+                        kind="story",
+                        text="**Noticia** en diálogo.",
+                        story_url="https://x/1",
+                    ),
+                ],
+            )
+
+    instructions = await ProductionSkill.load(SkillDocuments(), SKILL_NAME)
+    selection, _ = _lineup()
+    llm = DialogueLLM()
+
+    script = await write_script(
+        llm,
+        selection,
+        day=date(2026, 12, 30),
+        settings=Settings(),
+        instructions=instructions,
+        dialogue=True,
+    )
+
+    assert llm.schema is DialogueScript
+    assert '"two_host_dialogue"' in llm.user
+    assert script.title == "Hoy es Miércoles 30 de Diciembre"
+    assert [(s.speaker, s.text) for s in script.segments] == [
+        ("host", "Hola, esto es Bitácora."),
+        ("cohost", "Noticia en diálogo."),
+    ]
+    assert "[host] Hola, esto es Bitácora." in script.as_text()
+    assert "[cohost] Noticia en diálogo." in script.as_text()

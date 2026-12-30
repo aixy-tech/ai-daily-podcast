@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from daily_podcast.config import Settings
-from daily_podcast.models import AudioManifest, Script, ScriptSegment, Selection
+from daily_podcast.models import AudioChunk, AudioManifest, Script, ScriptSegment, Selection
 from daily_podcast.pipeline.publish import audio_seconds, episode_meta, master_episode, show_notes
 from daily_podcast.skill import ProductionSkill
 from tests.skill_fixtures import (
@@ -155,3 +155,32 @@ def test_audio_seconds_reads_a_real_mp3(tmp_path):
     AudioSegment.silent(duration=2500).export(good, format="mp3")
 
     assert audio_seconds(good) in (2, 3)  # 2.5 s plus the encoder's padding
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None,
+    reason="needs ffmpeg, which the CI runner does not install",
+)
+def test_master_episode_trims_turn_silence_and_uses_chunk_gaps(tmp_path):
+    from pydub import AudioSegment
+    from pydub.generators import Sine
+
+    tone = Sine(440).to_audio_segment(duration=200).apply_gain(-10)
+    padded = AudioSegment.silent(duration=250) + tone + AudioSegment.silent(duration=250)
+    part1 = tmp_path / "p1.mp3"
+    part2 = tmp_path / "p2.mp3"
+    padded.export(part1, format="mp3")
+    padded.export(part2, format="mp3")
+
+    manifest = AudioManifest(
+        action="acme.generate_speech",
+        chunks=[
+            AudioChunk(index=1, file="p1.mp3", characters=10, speaker="host", gap_ms=100),
+            AudioChunk(index=2, file="p2.mp3", characters=10, speaker="cohost", gap_ms=100),
+        ],
+    )
+    target = tmp_path / "episode.mp3"
+    master_episode(manifest, audio_dir=tmp_path, target=target, intro=None)
+
+    # Without trimming, 2 × 700ms + 2 × 100ms would be ~1600ms; trimmed is ~700ms.
+    assert len(AudioSegment.from_file(target)) < 950
