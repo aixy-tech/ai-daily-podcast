@@ -105,6 +105,33 @@ def test_good_news_is_a_positive_story_not_already_on_air():
     assert result.good_news.article.title == uplifting.article.title
 
 
+def test_good_news_respects_its_own_relevance_floor():
+    on_air = story("Tema principal del día", relevance=5)
+    weak_positive = story("Obra menor local", sentiment=Sentiment.POSITIVE, relevance=2)
+    strong_positive = story("Avance médico nacional", sentiment=Sentiment.POSITIVE, relevance=3)
+
+    without_strong = select(
+        StorySet(stories=[on_air, weak_positive]),
+        max_stories=1,
+        min_good_news_relevance=3,
+    )
+    assert without_strong.good_news is None
+
+    with_strong = select(
+        StorySet(stories=[on_air, weak_positive, strong_positive]),
+        max_stories=1,
+        min_good_news_relevance=3,
+    )
+    assert with_strong.good_news is not None
+    assert with_strong.good_news.article.title == strong_positive.article.title
+
+
+def test_runners_up_supplies_up_to_ten_alternates_by_default():
+    stories = [story(f"Noticia {i}", url=f"https://x/{i}", relevance=3) for i in range(15)]
+    selection = select(StorySet(stories=stories), max_stories=2, per_category=10)
+    assert len(runners_up(StorySet(stories=stories), selection)) == 10
+
+
 # --- the optional editorial agent -------------------------------------------------------------
 
 

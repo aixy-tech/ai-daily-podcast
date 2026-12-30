@@ -37,7 +37,7 @@ async def run_stage(
     if stage not in STAGES:
         raise HTTPException(status_code=404, detail=f"unknown stage {stage!r}")
 
-    command = [sys.executable, "-m", "daily_podcast", "run", "--until", stage]
+    command = [sys.executable, "-m", "daily_podcast", "run", "--until", stage, "--editorial"]
     if date:
         command += ["--date", date]
     if fresh:

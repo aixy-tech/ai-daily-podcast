@@ -23,7 +23,6 @@ def _story_payload(story: Story) -> dict[str, object]:
     return {
         "category": story.classification.category.label_es,
         "sentiment": story.classification.sentiment.value,
-        "source": story.article.source,
         "url": story.article.url,
         "title": story.article.title,
         "summary": story.article.summary,

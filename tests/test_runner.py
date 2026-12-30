@@ -583,3 +583,76 @@ async def test_a_publish_keeps_its_learnings_and_never_fails_because_of_them(tmp
     assert run.report.stages[Stage.PUBLISH]["status"] == "done"
     assert "learnings" not in run.report.stages[Stage.PUBLISH]
     assert run.workspace.has(Workspace.EPISODE_META)
+
+
+async def test_editorial_selection_is_cached_across_stage_processes(tmp_path):
+    first = seeded(tmp_path, editorial=True)
+    first._tools = FakeTools()
+    calls = 0
+
+    class EditorialLLM:
+        model = "test"
+        usage = SimpleNamespace(as_dict=lambda: {})
+
+        async def complete_json(self, *, system, user, schema, attempts=2, max_tokens=None):
+            nonlocal calls
+            calls += 1
+            return schema.model_validate(
+                {"order": ["https://example.com/4", "https://example.com/5"], "good_news": None}
+            )
+
+    first._llm = EditorialLLM()
+    await first.run()
+    assert calls == 1
+    assert [
+        s.article.url for s in first.workspace.load(Workspace.SELECTION, Selection).stories
+    ] == [
+        "https://example.com/4",
+        "https://example.com/5",
+    ]
+
+    # A subsequent stage process (--until script --editorial) reuses the editorial selection
+    # instead of re-calling the editor or invalidating downstream artifacts.
+    first.workspace.save(
+        Workspace.SCRIPT, Script(title="t", segments=[ScriptSegment(kind="intro", text="Hola")])
+    )
+    first.workspace.write_text(Workspace.SCRIPT_TEXT, "Hola")
+    first.workspace.write_text(Workspace.AUDIO_MANIFEST, "{}")
+
+    later = EpisodeRun(
+        Settings(output_dir=tmp_path), RunOptions(day=DAY, until=Stage.SCRIPT, editorial=True)
+    )
+    later._llm = EditorialLLM()
+    report = await later.run()
+
+    assert calls == 1
+    assert report.stages[Stage.SELECT] == {"status": "cached"}
+    assert later.workspace.has(Workspace.AUDIO_MANIFEST)
+
+
+async def test_runner_skips_low_relevance_filler_for_good_news(tmp_path):
+    run = EpisodeRun(Settings(output_dir=tmp_path), RunOptions(day=DAY, until=Stage.SELECT))
+    stories = StorySet(
+        stories=[
+            story("Noticia nacional principal", 5),
+            Story(
+                article=Article(
+                    url="https://example.com/local",
+                    source="T",
+                    title="Obra local menor",
+                    summary="s",
+                ),
+                classification=Classification(
+                    category=Category.GENERAL, sentiment=Sentiment.POSITIVE, relevance=2
+                ),
+            ),
+        ]
+    )
+    run.workspace.save(
+        Workspace.ARTICLES, ArticleSet(articles=[s.article for s in stories.stories])
+    )
+    run.workspace.save(Workspace.STORIES, stories)
+
+    await run.run()
+
+    assert run.workspace.load(Workspace.SELECTION, Selection).good_news is None
