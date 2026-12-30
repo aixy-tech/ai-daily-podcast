@@ -261,16 +261,21 @@ class EpisodeRun:
         if not stories.stories:
             raise EmptyEpisodeError("No article could be classified")
         self.workspace.save(Workspace.STORIES, stories)
+        self.workspace.discard(Workspace.SELECTION)
         return {"stories": len(stories.stories)}
 
     async def _select(self) -> dict[str, Any] | None:
-        # Selection is deterministic and instant: always recompute it so CLI options apply.
+        # Editorial selection calls a model, so reuse its checkpoint across stage processes;
+        # deterministic selection is instant and always recomputes so CLI options apply.
+        if self.options.editorial and self._cached(Stage.SELECT, Workspace.SELECTION):
+            return None
         stories = self.workspace.load(Workspace.STORIES, StorySet)
         selection = select(
             stories,
             max_stories=self.options.max_stories,
             per_category=self.options.per_category,
             min_relevance=self.options.min_relevance,
+            min_good_news_relevance=max(self.options.min_relevance, 3),
         )
         if not selection.stories:
             raise EmptyEpisodeError("No story passed the editorial selection")

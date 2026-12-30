@@ -84,3 +84,13 @@ async def test_the_episode_title_comes_from_the_date_not_from_the_model():
     )
 
     assert script.title == "Hoy es Miércoles 16 de Diciembre"
+
+
+def test_script_brief_omits_news_outlet_names():
+    from daily_podcast.pipeline.script import build_brief
+
+    selection, _ = _lineup()
+    brief = build_brief(selection, DAY)
+
+    assert '"source"' not in brief
+    assert "Test" not in brief

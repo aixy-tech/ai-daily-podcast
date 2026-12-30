@@ -63,6 +63,7 @@ def select(
     max_stories: int = 10,
     per_category: int = 3,
     min_relevance: int = 2,
+    min_good_news_relevance: int | None = None,
 ) -> Selection:
     candidates = _deduplicate(
         [s for s in stories.stories if s.classification.relevance >= min_relevance]
@@ -79,11 +80,13 @@ def select(
     )[:max_stories]
     chosen_urls = {story.article.url for story in chosen}
 
+    closer_floor = min_relevance if min_good_news_relevance is None else min_good_news_relevance
     good_news = next(
         (
             story
             for story in candidates
             if story.classification.sentiment is Sentiment.POSITIVE
+            and story.classification.relevance >= closer_floor
             and story.article.url not in chosen_urls
         ),
         None,
@@ -109,7 +112,7 @@ class EditorialChoice(BaseModel):
     note: str = ""
 
 
-def runners_up(stories: StorySet, selection: Selection, *, count: int = 5) -> list[Story]:
+def runners_up(stories: StorySet, selection: Selection, *, count: int = 10) -> list[Story]:
     """The best stories that did not make the deterministic cut, for an editor to consider."""
     chosen = {story.article.url for story in selection.stories}
     if selection.good_news is not None:
