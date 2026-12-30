@@ -184,3 +184,32 @@ def test_master_episode_trims_turn_silence_and_uses_chunk_gaps(tmp_path):
 
     # Without trimming, 2 × 700ms + 2 × 100ms would be ~1600ms; trimmed is ~700ms.
     assert len(AudioSegment.from_file(target)) < 950
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None,
+    reason="needs ffmpeg, which the CI runner does not install",
+)
+def test_master_episode_ducks_radio_intro_bed_under_opening_speech(tmp_path):
+    from pydub import AudioSegment
+    from pydub.generators import Sine
+
+    speech = Sine(440).to_audio_segment(duration=5000).apply_gain(-12)
+    speech_file = tmp_path / "speech.mp3"
+    speech.export(speech_file, format="mp3")
+
+    intro = Path(__file__).parents[1] / "assets/intro.mp3"
+    assert intro.is_file()
+    assert len(AudioSegment.from_file(intro)) >= 6000
+
+    manifest = AudioManifest(
+        action="acme.generate_speech",
+        chunks=[AudioChunk(index=1, file="speech.mp3", characters=20, speaker="host", gap_ms=350)],
+    )
+    target = tmp_path / "episode.mp3"
+    master_episode(manifest, audio_dir=tmp_path, target=target, intro=intro)
+
+    mixed = AudioSegment.from_file(target)
+    # 2.3s solo intro + 5.0s speech + 0.35s tail (~7.65s), overlapping instead of 10s + 5s.
+    assert 7200 <= len(mixed) <= 8200
+    assert mixed.channels == 2
