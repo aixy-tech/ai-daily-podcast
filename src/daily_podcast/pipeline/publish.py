@@ -8,6 +8,7 @@ plug in here once the Drive connector is enabled in Aixy.
 from __future__ import annotations
 
 import logging
+import math
 import shutil
 import tempfile
 from datetime import date
@@ -23,6 +24,12 @@ from daily_podcast.textutil import spanish_date
 log = logging.getLogger(__name__)
 
 INTRO_SECONDS = 4.1
+INTRO_BED_MIN_MS = 6000
+INTRO_SOLO_MS = 2300
+INTRO_TAIL_MS = 4500
+INTRO_DUCK_FADE_MS = 450
+INTRO_DUCK_DB = -17.0
+INTRO_TARGET_DBFS = -16.0
 GAP_MS = 350
 
 
@@ -40,6 +47,35 @@ def _trim_silence(segment: Any, *, silence_thresh: float = -45.0, pad_ms: int = 
     return segment[start:end]
 
 
+def _mix_intro(intro_segment: Any, speech: Any, audio_segment_cls: Any) -> Any:
+    if len(intro_segment) < INTRO_BED_MIN_MS or len(speech) == 0:
+        return intro_segment[: int(INTRO_SECONDS * 1000)] + speech
+
+    total_bed_ms = min(len(intro_segment), INTRO_SOLO_MS + INTRO_TAIL_MS)
+    bed = intro_segment[:total_bed_ms]
+    if math.isfinite(bed.dBFS):
+        bed = bed.apply_gain(INTRO_TARGET_DBFS - bed.dBFS)
+
+    solo_part = bed[:INTRO_SOLO_MS]
+    under_part = bed[INTRO_SOLO_MS:]
+    if len(under_part) > INTRO_DUCK_FADE_MS:
+        ramp = under_part[:INTRO_DUCK_FADE_MS].fade(
+            to_gain=INTRO_DUCK_DB, start=0, duration=INTRO_DUCK_FADE_MS
+        )
+        fade_len = min(2000, max(300, len(under_part) - INTRO_DUCK_FADE_MS))
+        rest = under_part[INTRO_DUCK_FADE_MS:].apply_gain(INTRO_DUCK_DB).fade_out(fade_len)
+        bed_shaped = solo_part + ramp + rest
+    else:
+        bed_shaped = solo_part + under_part.apply_gain(INTRO_DUCK_DB).fade_out(len(under_part))
+
+    canvas_ms = max(len(bed_shaped), INTRO_SOLO_MS + len(speech))
+    canvas = audio_segment_cls.silent(
+        duration=canvas_ms,
+        frame_rate=max(bed_shaped.frame_rate, speech.frame_rate),
+    ).set_channels(max(bed_shaped.channels, speech.channels))
+    return canvas.overlay(bed_shaped, position=0).overlay(speech, position=INTRO_SOLO_MS)
+
+
 def master_episode(
     manifest: AudioManifest, *, audio_dir: Path, target: Path, intro: Path | None
 ) -> Path:
@@ -47,19 +83,22 @@ def master_episode(
         raise MasteringError("ffmpeg is required to assemble the episode (brew install ffmpeg)")
     from pydub import AudioSegment  # imported lazily: pydub warns at import without ffmpeg
 
-    episode = AudioSegment.empty()
-    if intro is not None and intro.is_file():
-        episode += AudioSegment.from_file(intro)[: int(INTRO_SECONDS * 1000)]
-    elif intro is not None:
-        log.warning("Intro jingle %s not found: publishing the episode without it", intro)
+    speech = AudioSegment.empty()
     default_gap = AudioSegment.silent(duration=GAP_MS)
     for chunk in sorted(manifest.chunks, key=lambda c: c.index):
         clip = AudioSegment.from_file(audio_dir / chunk.file)
         if chunk.gap_ms is not None:
             clip = _trim_silence(clip)
-            episode += clip + AudioSegment.silent(duration=chunk.gap_ms)
+            speech += clip + AudioSegment.silent(duration=chunk.gap_ms)
         else:
-            episode += clip + default_gap
+            speech += clip + default_gap
+
+    if intro is not None and intro.is_file():
+        episode = _mix_intro(AudioSegment.from_file(intro), speech, AudioSegment)
+    else:
+        if intro is not None:
+            log.warning("Intro jingle %s not found: publishing the episode without it", intro)
+        episode = speech
     with tempfile.NamedTemporaryFile(
         dir=target.parent, prefix=f".{target.stem}.", suffix=".mp3", delete=False
     ) as temporary_file:
